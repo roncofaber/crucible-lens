@@ -617,33 +617,83 @@ data class DatasetInstrumentAssignment(
 // ── GCS resumable upload models ──────────────────────────────────────────────
 
 @Serializable
-data class UploadInitiateRequest(
+data class MultipartInitiateRequest(
     val filename: String,
     val size: Long,
-    @SerialName("sha256_hash") val sha256Hash: String
+    @SerialName("sha256_hash") val sha256Hash: String? = null
 )
 
 @Serializable
-data class UploadInitiateResponse(
+data class MultipartReplaceRequest(
+    val size: Long,
+    @SerialName("sha256_hash") val sha256Hash: String? = null
+)
+
+@Serializable
+data class UploadedPart(
+    @SerialName("part_number") val partNumber: Int,
+    val size: Long,
+    val etag: String
+)
+
+@Serializable
+data class MultipartStatus(
+    val state: String = "uploading",
+    @SerialName("upload_protocol") val uploadProtocol: String = "xml-multipart-signed-v1",
     @SerialName("upload_id") val uploadId: String? = null,
-    @SerialName("resumable_uri") val resumableUri: String? = null,
-    @SerialName("chunk_size_hint") val chunkSizeHint: Int = 8 * 1024 * 1024,
-    @SerialName("existing_file") val existingFile: AssociatedFile? = null
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("part_size") val partSize: Long? = null,
+    @SerialName("part_count") val partCount: Int? = null,
+    val parts: List<UploadedPart> = emptyList(),
+    @SerialName("next_part_number_marker") val nextPartNumberMarker: Int? = null,
+    @SerialName("existing_file") val existingFile: AssociatedFile? = null,
+    @SerialName("failure_code") val failureCode: String? = null
 )
 
 @Serializable
-data class UploadCompleteRequest(
+data class MultipartPartRequest(
+    @SerialName("part_number") val partNumber: Int,
+    val crc32c: String
+)
+
+@Serializable
+data class MultipartPartsRequest(
+    val parts: List<MultipartPartRequest>
+)
+
+@Serializable
+data class SignedPart(
+    @SerialName("part_number") val partNumber: Int,
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val offset: Long,
+    val size: Long,
+    @SerialName("expires_at") val expiresAt: String
+)
+
+@Serializable
+data class SignedPartsResponse(
+    val parts: List<SignedPart> = emptyList()
+)
+
+@Serializable
+data class MultipartCompleteRequest(
     @SerialName("upload_id") val uploadId: String,
-    @SerialName("sha256_hash") val sha256Hash: String
+    @SerialName("sha256_hash") val sha256Hash: String,
+    val crc32c: String
 )
 
 @Serializable
 data class AssociatedFile(
     val mfid: String,
     val filename: String,
+    @SerialName("storage_backend") val storageBackend: String = "gcs",
     @SerialName("storage_path") val storagePath: String? = null,
+    @SerialName("access_note") val accessNote: String? = null,
     val size: Long? = null,
-    @SerialName("sha256_hash") val sha256Hash: String? = null
+    @SerialName("sha256_hash") val sha256Hash: String? = null,
+    val etag: String? = null,
+    @SerialName("dataset_mfid") val datasetMfid: String? = null
 )
 
 @Serializable

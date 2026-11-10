@@ -1,5 +1,14 @@
 package crucible.lens.data.api
 
+import crucible.lens.data.model.MultipartCompleteRequest
+import crucible.lens.data.model.MultipartInitiateRequest
+import crucible.lens.data.model.MultipartPartRequest
+import crucible.lens.data.model.MultipartPartsRequest
+import crucible.lens.data.model.MultipartReplaceRequest
+import crucible.lens.data.model.MultipartStatus
+import crucible.lens.data.model.SignedPartsResponse
+import io.ktor.http.content.ByteArrayContent
+import io.ktor.http.encodeURLPathPart
 import crucible.lens.data.model.AccountResponse
 import crucible.lens.data.model.AccessGrant
 import crucible.lens.data.model.AccessGrantWrite
@@ -26,10 +35,7 @@ import crucible.lens.data.model.Sample
 import crucible.lens.data.model.SampleCreateRequest
 import crucible.lens.data.model.SampleFacetField
 import crucible.lens.data.model.SampleUpdateRequest
-import crucible.lens.data.model.UploadInitiateRequest
-import crucible.lens.data.model.UploadInitiateResponse
 import crucible.lens.data.model.AssociatedFile
-import crucible.lens.data.model.UploadCompleteRequest
 import crucible.lens.data.model.Thumbnail
 import crucible.lens.data.model.ThumbnailCreateRequest
 import crucible.lens.data.model.ThumbnailUpdateRequest
@@ -637,87 +643,131 @@ class CrucibleApiService(
             .associate { (k, v) -> k to v.jsonPrimitive.content }
     }
 
-    // ── GCS resumable upload ──────────────────────────────────────────────────
+    // ── GCS signed multipart upload (xml-multipart-signed-v1) ────────────────
 
-    suspend fun initiateUpload(
-        uuid: String,
+    suspend fun initiateMultipartUpload(
+        datasetUuid: String,
         filename: String,
         size: Long,
-        sha256Hash: String
-    ): ApiResult<UploadInitiateResponse> = safeCall {
-        post("datasets/$uuid/upload/initiate", UploadInitiateRequest(filename = filename, size = size, sha256Hash = sha256Hash))
+        sha256Hash: String? = null,
+        idempotencyKey: String? = null
+    ): ApiResult<MultipartStatus> = safeCall {
+        client.post("${baseUrl}datasets/${datasetUuid.encodeURLPathPart()}/upload/multipart/initiate") {
+            header("Authorization", "Bearer $apiKey")
+            if (!idempotencyKey.isNullOrBlank()) header("Idempotency-Key", idempotencyKey)
+            contentType(ContentType.Application.Json)
+            setBody(MultipartInitiateRequest(filename = filename, size = size, sha256Hash = sha256Hash))
+        }.body()
     }
 
-    suspend fun completeUpload(
-        uuid: String,
+    suspend fun initiateFileReplaceMultipartUpload(
+        fileMfid: String,
+        size: Long,
+        sha256Hash: String? = null,
+        ifMatch: String? = null,
+        idempotencyKey: String? = null
+    ): ApiResult<MultipartStatus> = safeCall {
+        client.post("${baseUrl}files/${fileMfid.encodeURLPathPart()}/upload/multipart/initiate") {
+            header("Authorization", "Bearer $apiKey")
+            if (!ifMatch.isNullOrBlank()) header("If-Match", ifMatch)
+            if (!idempotencyKey.isNullOrBlank()) header("Idempotency-Key", idempotencyKey)
+            contentType(ContentType.Application.Json)
+            setBody(MultipartReplaceRequest(size = size, sha256Hash = sha256Hash))
+        }.body()
+    }
+
+    suspend fun getMultipartUploadStatus(
+        datasetUuid: String,
         uploadId: String,
-        sha256Hash: String
-    ): ApiResult<AssociatedFile> = safeCall {
-        post("datasets/$uuid/upload/complete", UploadCompleteRequest(uploadId = uploadId, sha256Hash = sha256Hash))
+        partNumberMarker: Int? = null,
+        limit: Int? = null
+    ): ApiResult<MultipartStatus> = safeCall {
+        client.get("${baseUrl}datasets/${datasetUuid.encodeURLPathPart()}/upload/multipart/${uploadId.encodeURLPathPart()}") {
+            header("Authorization", "Bearer $apiKey")
+            if (partNumberMarker != null) url.parameters.append("part_number_marker", partNumberMarker.toString())
+            if (limit != null) url.parameters.append("limit", limit.toString())
+        }.body()
     }
 
-    // Triggers the ingestion worker for a registered AssociatedFile.
-    // `fileMfid` is the mfid string returned in the completeUpload response.
-    // `ingestionClass` selects the ingestor — defaults to "ApiUploadIngestor" for standard file uploads.
+    suspend fun signMultipartUploadParts(
+        datasetUuid: String,
+        uploadId: String,
+        parts: List<MultipartPartRequest>
+    ): ApiResult<SignedPartsResponse> = safeCall {
+        post(
+            "datasets/${datasetUuid.encodeURLPathPart()}/upload/multipart/${uploadId.encodeURLPathPart()}/parts",
+            MultipartPartsRequest(parts = parts)
+        )
+    }
+
+    suspend fun completeMultipartUpload(
+        datasetUuid: String,
+        uploadId: String,
+        sha256Hash: String,
+        crc32c: String
+    ): ApiResult<AssociatedFile> = safeCall {
+        client.post("${baseUrl}datasets/${datasetUuid.encodeURLPathPart()}/upload/multipart/complete") {
+            header("Authorization", "Bearer $apiKey")
+            timeout {
+                requestTimeoutMillis = 120_000
+                socketTimeoutMillis = 120_000
+            }
+            contentType(ContentType.Application.Json)
+            setBody(MultipartCompleteRequest(uploadId = uploadId, sha256Hash = sha256Hash, crc32c = crc32c))
+        }.body()
+    }
+
+    suspend fun abortMultipartUpload(
+        datasetUuid: String,
+        uploadId: String
+    ): ApiResult<Boolean> = safeCall {
+        delete("datasets/${datasetUuid.encodeURLPathPart()}/upload/multipart/${uploadId.encodeURLPathPart()}")
+    }
+
     suspend fun requestIngestion(
         fileMfid: String,
         ingestionClass: String? = "ApiUploadIngestor"
     ): ApiResult<JsonObject> = safeCall {
-        client.post("${baseUrl}files/$fileMfid/ingest") {
+        client.post("${baseUrl}files/${fileMfid.encodeURLPathPart()}/ingest") {
             header("Authorization", "Bearer $apiKey")
             if (ingestionClass != null) url.parameters.append("ingestion_class", ingestionClass)
         }.body()
     }
 
-    // Uploads bytes to a GCS resumable URI in chunks. Retries each chunk up to 3 times,
-    // probing the GCS session for the resume offset on failure.
-    // The resumable URI is pre-authenticated — no Authorization header is sent to GCS.
-    @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
-    suspend fun uploadChunksToGCS(
-        resumableUri: String,
+    suspend fun uploadSignedPartToGCS(
+        signedUrl: String,
         bytes: ByteArray,
-        chunkSizeHint: Int
+        headers: Map<String, String>
     ): ApiResult<Unit> = safeCall {
-        val total = bytes.size.toLong()
-        val alignedChunkSize = maxOf(chunkSizeHint, 256 * 1024)
-            .let { it - (it % (256 * 1024)) }
-            .coerceAtLeast(256 * 1024)
-        val crc32c = crucible.lens.data.util.crc32cBase64(bytes)
-        var offset = 0
-        while (offset < bytes.size) {
-            val end = minOf(offset + alignedChunkSize, bytes.size)
-            val chunk = bytes.copyOfRange(offset, end)
-            val isLast = end == bytes.size
-            var chunkDone = false
-            repeat(3) { attempt ->
-                if (chunkDone) return@repeat
-                val response = gcsClient.put(resumableUri) {
-                    header("Content-Range", "bytes $offset-${end - 1}/$total")
-                    if (isLast) header("X-Goog-Hash", "crc32c=$crc32c")
-                    contentType(io.ktor.http.ContentType.Application.OctetStream)
-                    setBody(chunk)
-                }
-                when (response.status.value) {
-                    308 -> { offset = end; chunkDone = true }
-                    200, 201 -> return@safeCall Unit
-                    else -> {
-                        // Probe session state to find safe resume offset
-                        val probe = gcsClient.put(resumableUri) {
-                            header("Content-Range", "bytes */$total")
-                        }
-                        when (probe.status.value) {
-                            200, 201 -> return@safeCall Unit
-                            308 -> {
-                                val range = probe.headers["Range"]
-                                if (range != null) {
-                                    offset = range.substringAfter('-').toIntOrNull()?.plus(1) ?: offset
-                                }
-                                chunkDone = true
-                            }
-                            else -> if (attempt == 2) error("GCS upload failed after 3 attempts: ${response.status}")
+        val contentTypeValue = headers.entries
+            .firstOrNull { it.key.equals(HttpHeaders.ContentType, ignoreCase = true) }
+            ?.value
+            ?.let { runCatching { ContentType.parse(it) }.getOrNull() }
+        repeat(3) { attempt ->
+            val status = try {
+                gcsClient.put(signedUrl) {
+                    expectSuccess = false
+                    headers.forEach { (name, value) ->
+                        if (!name.equals(HttpHeaders.ContentLength, ignoreCase = true) &&
+                            !name.equals(HttpHeaders.ContentType, ignoreCase = true)
+                        ) {
+                            header(name, value)
                         }
                     }
-                }
+                    setBody(ByteArrayContent(bytes, contentType = contentTypeValue))
+                }.status.value
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (attempt == 2) throw e
+                -1
+            }
+            if (status in 200..299) return@safeCall Unit
+            if (status in 400..499 && status != 429) {
+                error("GCS part upload failed: HTTP $status")
+            }
+            if (attempt == 2) {
+                error("GCS part upload failed after 3 attempts: HTTP $status")
             }
         }
     }

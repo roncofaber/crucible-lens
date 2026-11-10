@@ -14,6 +14,8 @@
 
 ### Changed
 
+- Dataset file uploads now transfer signed parts in parallel and resume interrupted sessions without re-uploading completed parts
+
 - Dataset views now show current project and instrument names and use stable references when opening their details
 - Resource linking now searches the assigned project by its stable identity, keeping results correct after project ID changes
 - Sample and dataset creation now submits stable project and instrument identities when available
