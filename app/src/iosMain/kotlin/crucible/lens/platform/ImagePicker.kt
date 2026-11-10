@@ -24,6 +24,17 @@ import platform.PhotosUI.PHPickerViewControllerDelegateProtocol
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
+import platform.UIKit.UIViewController
+
+private fun topViewController(): UIViewController? {
+    var current = UIApplication.sharedApplication.keyWindow?.rootViewController ?: return null
+    while (true) {
+        val presented = current.presentedViewController ?: break
+        current = presented
+    }
+    return current
+}
+
 @Composable
 actual fun rememberCameraPicker(onResult: (CameraPickerResult) -> Unit): () -> Unit {
     val currentOnResult = androidx.compose.runtime.rememberUpdatedState(onResult)
@@ -35,8 +46,8 @@ actual fun rememberCameraPicker(onResult: (CameraPickerResult) -> Unit): () -> U
                 currentOnResult.value(CameraPickerResult.Unavailable)
                 return
             }
-            val rootVC = UIApplication.sharedApplication.keyWindow?.rootViewController
-            if (rootVC == null) {
+            val presenter = topViewController()
+            if (presenter == null) {
                 currentOnResult.value(CameraPickerResult.Failure("The camera could not be opened"))
                 return
             }
@@ -45,7 +56,7 @@ actual fun rememberCameraPicker(onResult: (CameraPickerResult) -> Unit): () -> U
                 picker.sourceType = cameraType
                 picker.allowsEditing = false
                 picker.delegate = callback
-                rootVC.presentViewController(picker, animated = true, completion = null)
+                presenter.presentViewController(picker, animated = true, completion = null)
             } catch (_: Throwable) {
                 currentOnResult.value(CameraPickerResult.Failure("The camera could not be opened"))
             }
@@ -61,8 +72,8 @@ actual fun rememberImagePicker(onResult: (ImagePickerResult) -> Unit): () -> Uni
     val callback = remember { ImageCallback { currentOnResult.value(it) } }
     return remember(callback) {
         {
-            val rootVC = UIApplication.sharedApplication.keyWindow?.rootViewController
-            if (rootVC == null) {
+            val presenter = topViewController()
+            if (presenter == null) {
                 currentOnResult.value(ImagePickerResult.Failure("The image picker could not be opened"))
                 return@remember
             }
@@ -72,7 +83,7 @@ actual fun rememberImagePicker(onResult: (ImagePickerResult) -> Unit): () -> Uni
             try {
                 val picker = PHPickerViewController(configuration = config)
                 picker.delegate = callback
-                rootVC.presentViewController(picker, animated = true, completion = null)
+                presenter.presentViewController(picker, animated = true, completion = null)
             } catch (_: Throwable) {
                 currentOnResult.value(ImagePickerResult.Failure("The image picker could not be opened"))
             }

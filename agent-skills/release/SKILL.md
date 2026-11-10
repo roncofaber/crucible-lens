@@ -9,7 +9,7 @@ Follow every step in order. Stop if version, changelog, build, generated configu
 
 ## 1. Version and changelog
 
-Update both values in `gradle.properties`, the single source of truth:
+Update both values in `gradle.properties`, the single source of truth, and keep `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `iosApp/project.yml` aligned:
 
 ```properties
 app.versionName=X.Y.Z

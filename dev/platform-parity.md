@@ -59,6 +59,12 @@ The iOS entry point is `iosMain/App.kt`, reached via `MainViewController.kt` →
 
 ---
 
+## Native lifecycle and storage
+
+iOS project replicas live in app-private Library storage, migrating older Caches copies when loaded. Image pickers and sharing present from the active controller; share sheets anchor their popover on iPad. Android camera and gallery callbacks retain the current caller, QR scanning releases camera resources on disposal, and connectivity initialization is idempotent.
+
+Android backup and device-transfer rules exclude legacy credential preferences and WebView state alongside existing DataStore and project-cache exclusions.
+
 ## Known gaps on iOS
 
 1. **Splash screen** - add via Xcode (`LaunchScreen.storyboard` or the `UILaunchScreen` Info.plist key).
@@ -102,7 +108,7 @@ Linux - `compileKotlinIosArm64` verifies Kotlin correctness there, but a runnabl
 ```bash
 # 1. Build the debug XCFramework (all simulator + device slices)
 #    Output: app/build/XCFrameworks/debug/ComposeApp.xcframework
-./gradlew :composeApp:assembleDebugXCFramework
+./gradlew :composeApp:assembleComposeAppDebugXCFramework
 
 # 2. Generate the Xcode project from iosApp/project.yml (XcodeGen)
 xcodegen generate --spec iosApp/project.yml

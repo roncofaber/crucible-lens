@@ -10,11 +10,18 @@ import kotlinx.coroutines.flow.asStateFlow
 
 actual object ConnectivityObserver {
 
+    @Volatile
+    private var initialized = false
     private val _isOnline = MutableStateFlow(true)
     actual val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
 
     actual fun init(context: Any) {
-        val ctx = context as Context
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            initialized = true
+        }
+        val ctx = (context as Context).applicationContext
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
         // Seed with current state
@@ -24,10 +31,13 @@ actual object ConnectivityObserver {
 
         cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                _isOnline.value = true
+                _isOnline.value = cm.getNetworkCapabilities(network)
+                    ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
             }
             override fun onLost(network: Network) {
-                _isOnline.value = false
+                _isOnline.value = cm.activeNetwork
+                    ?.let { cm.getNetworkCapabilities(it) }
+                    ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
             }
             override fun onCapabilitiesChanged(
                 network: Network,

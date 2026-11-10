@@ -57,14 +57,12 @@ actual fun rememberCameraPicker(onResult: (CameraPickerResult) -> Unit): () -> U
     val context = LocalContext.current
     val activity = context as? Activity
     val currentOnResult = rememberUpdatedState(onResult)
-    var tmpUri by remember { mutableStateOf<android.net.Uri?>(null) }
-    var tmpFile by remember { mutableStateOf<File?>(null) }
+    var tmpFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var hasRequestedPermission by rememberSaveable { mutableStateOf(false) }
 
     fun clearTemporaryFile() {
-        tmpFile?.delete()
-        tmpFile = null
-        tmpUri = null
+        tmpFilePath?.let { File(it).delete() }
+        tmpFilePath = null
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
@@ -73,8 +71,8 @@ actual fun rememberCameraPicker(onResult: (CameraPickerResult) -> Unit): () -> U
                 currentOnResult.value(CameraPickerResult.Cancelled)
                 return@rememberLauncherForActivityResult
             }
-            val uri = tmpUri
-            val bytes = uri?.let { context.contentResolver.openInputStream(it)?.use { stream -> stream.readBytes() } }
+            val file = tmpFilePath?.let(::File)
+            val bytes = file?.takeIf { it.exists() }?.readBytes()
             currentOnResult.value(
                 if (bytes == null || bytes.isEmpty()) CameraPickerResult.Failure("The captured image could not be read")
                 else CameraPickerResult.Success(bytes)
@@ -91,8 +89,7 @@ actual fun rememberCameraPicker(onResult: (CameraPickerResult) -> Unit): () -> U
         try {
             val file = File.createTempFile("thumb_", ".jpg", context.cacheDir)
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            tmpFile = file
-            tmpUri = uri
+            tmpFilePath = file.absolutePath
             cameraLauncher.launch(uri)
         } catch (_: Exception) {
             clearTemporaryFile()

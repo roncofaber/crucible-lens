@@ -214,6 +214,8 @@ Authorization is what makes the bulk preload cheap. Passing `group_name` require
 
 ## Caching layers
 
+`SingleFlight` lets waiting callers elect a new request when the original caller is cancelled. Storage operations propagate coroutine cancellation, and `DataSyncManager` guards asynchronous restoration and retention results with the repository cache epoch.
+
 `CrucibleRepository` (`data/repository/CrucibleRepository.kt`) is the **single source of truth for all in-memory caching**. Every cacheable read goes through it, backed by one `ObservableCache<K, V>` per data type with a 10-minute freshness TTL and least-recently-read-or-written capacity eviction. Freshness-aware `get()` calls decide whether a network fetch is needed, while `peek()` and reactive `observe()` calls retain the last value until replacement, explicit invalidation, or capacity eviction. Repository APIs expose this as `observeX()`, `fetchX(forceRefresh)`, and `getCachedX()`.
 
 ```

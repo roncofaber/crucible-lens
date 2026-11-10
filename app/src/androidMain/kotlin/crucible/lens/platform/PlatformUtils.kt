@@ -25,7 +25,7 @@ actual fun copyToClipboard(context: PlatformContext, text: String, label: String
     val clipboard = context.getSystemService(ClipboardManager::class.java)
     clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
     if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
-        Toast.makeText(context, "ID copied", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
     }
 }
 

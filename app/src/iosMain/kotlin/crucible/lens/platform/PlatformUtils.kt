@@ -9,9 +9,11 @@ import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UIKit.UIPasteboard
+import platform.UIKit.popoverPresentationController
 
 actual fun copyToClipboard(context: PlatformContext, text: String, label: String) {
     UIPasteboard.generalPasteboard.string = text
+    ToastBus.post("$label copied")
 }
 
 actual fun openUrl(context: PlatformContext, url: String) {
@@ -26,12 +28,17 @@ actual fun openAppSettings(context: PlatformContext) = openUrl(context, UIApplic
 actual fun shareText(context: PlatformContext, text: String, subject: String) {
     val items = listOf(text)
     val controller = UIActivityViewController(activityItems = items, applicationActivities = null)
-    UIApplication.sharedApplication.keyWindow?.rootViewController
-        ?.presentViewController(controller, animated = true, completion = null)
+    var presenter = UIApplication.sharedApplication.keyWindow?.rootViewController ?: return
+    while (true) {
+        val next = presenter.presentedViewController ?: break
+        presenter = next
+    }
+    controller.popoverPresentationController?.sourceView = presenter.view
+    presenter.presentViewController(controller, animated = true, completion = null)
 }
 
 actual fun showToast(context: PlatformContext, message: String) {
-    // iOS has no native Toast — posted to ToastBus, rendered by ToastHost in NavGraph
+    // iOS has no native Toast - posted to ToastBus, rendered by ToastHost in NavGraph
     ToastBus.post(message)
 }
 

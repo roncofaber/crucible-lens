@@ -24,7 +24,7 @@ import kotlinx.coroutines.delay
 
 /**
  * Renders transient messages posted to [ToastBus] as a bottom banner.
- * Used on platforms with no native toast/snackbar equivalent (currently iOS only —
+ * Used on platforms with no native toast/snackbar equivalent (currently iOS only -
  * Android keeps its native Toast via the showToast actual).
  */
 @Composable
@@ -46,8 +46,8 @@ fun BoxScope.ToastHost() {
 
     AnimatedVisibility(
         visible = currentMessage != null,
-        enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
-        exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
+        enter = fadeIn(EffectsDefaultSpring) + slideInVertically(animationSpec = SpatialDefaultOffsetSpring, initialOffsetY = { it }),
+        exit = fadeOut(EffectsDefaultSpring) + slideOutVertically(animationSpec = SpatialDefaultOffsetSpring, targetOffsetY = { it }),
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .padding(bottom = 32.dp)

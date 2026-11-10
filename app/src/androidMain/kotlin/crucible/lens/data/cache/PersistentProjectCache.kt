@@ -4,6 +4,7 @@ import android.util.AtomicFile
 import android.util.Log
 import crucible.lens.data.model.Project
 import crucible.lens.platform.PlatformContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -66,6 +67,8 @@ actual object PersistentProjectCache {
                     val data = CachedProjects(owner.accountId, owner.serverUrl, projects, System.currentTimeMillis())
                     writeProjects(projectsFile(context, owner), data)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("PersistentProjectCache", "Failed to save", e)
             }
@@ -89,6 +92,8 @@ actual object PersistentProjectCache {
                 }
                 data.projects
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("PersistentProjectCache", "Failed to load", e)
             null
@@ -176,8 +181,11 @@ actual object PersistentProjectCache {
                     File(context.filesDir, LEGACY_CONTENT_CACHE_FILE).delete()
                     cacheDirectory(context).deleteRecursively()
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("PersistentProjectCache", "Failed to clear", e)
             }
-            catch (e: Exception) { Log.e("PersistentProjectCache", "Failed to clear", e) }
         }
     }
 
@@ -190,6 +198,8 @@ actual object PersistentProjectCache {
                 if (!data.belongsTo(owner)) return@withLock null
                 (System.currentTimeMillis() - data.cachedAt) / 3_600_000L
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) { null }
     }
 }

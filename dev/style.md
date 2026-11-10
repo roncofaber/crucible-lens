@@ -138,14 +138,7 @@ or signalling interactivity; clearing it needs a documented reason, the way `QrC
 
 Editable thumbnail cards expose an explicit edit action for renaming or image replacement and retain long press for destructive deletion. Both operations remain visible until the server confirms success or reports a retryable error.
 
-**Nested surfaces recede, they don't share a tier.** `LinkedResourceCards.kt`'s `ResourceRow` uses
-`surface` because it nests inside a `surfaceContainerHighest` `Card` - deliberately different from
-the standalone flat-tinted-row convention, which is `surfaceContainerLow` (~10 call sites:
-`AddFilesScreen`, `MetadataEditor`, `ResourceListComponents`, `InstrumentListScreen`,
-`ProjectsListScreen`, `UserComponents`, `SampleDetailsCard`, `DatasetDetailsCard`). The legacy
-`surfaceVariant` role is retired; two call sites in `LinkResourceSheet.kt` should move to
-`surfaceContainerLow` next time that file is touched. Accent files under `ui/theme/accents/`
-legitimately still *assign* it, since M3's `ColorScheme` still declares it.
+**Nested surfaces recede, they don't share a tier.** `LinkedResourceCards.kt`'s `ResourceRow` uses `surface` because it nests inside a `surfaceContainerHighest` `Card` - deliberately different from the standalone flat-tinted-row convention, which is `surfaceContainerLow` (`AddFilesScreen`, `MetadataEditor`, `ResourceListComponents`, `InstrumentListScreen`, `ProjectsListScreen`, `UserComponents`, `SampleDetailsCard`, `DatasetDetailsCard`, `LinkResourceSheet`). The legacy `surfaceVariant` role is retired across UI components; accent files under `ui/theme/accents/` legitimately still *assign* it, since M3's `ColorScheme` still declares it.
 
 ---
 

@@ -23,6 +23,9 @@
 
 ### Fixed
 
+- Android backups exclude legacy credentials and WebView state
+- iOS offline project data survives system cache cleanup, and sharing and image picking work over active sheets and on iPad
+
 - Owner and date filters now use the current API contract, including stable owner identities and UTC timestamps
 - Connection diagnostics now show the deployed API version, database status, latency, and schema revisions even when readiness is degraded
 - Service accounts can no longer be assigned project roles above Contributor

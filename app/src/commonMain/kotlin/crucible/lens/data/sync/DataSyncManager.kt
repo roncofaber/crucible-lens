@@ -118,14 +118,18 @@ class DataSyncManager(private val repository: CrucibleRepository) {
         val owner = repository.projectCacheOwner(accountId)
         return projectSyncFlight.run(ProjectSyncKey(owner, target, forceRefresh, epoch)) {
             projectMutex(target.projectMfid).withLock {
-                _projectStates.update { it + (target.projectMfid to ProjectSyncState.Syncing) }
+                if (repository.isCacheEpochCurrent(epoch)) {
+                    _projectStates.update { it + (target.projectMfid to ProjectSyncState.Syncing) }
+                }
                 try {
                     var requiresFullRefresh = false
                     if (!forceRefresh && repository.hasPersistedProjectData(target.projectMfid)) {
                         val restored = store.loadContent(owner, target.projectMfid)
                             ?: error("Persisted project cache is unavailable")
                         if (!restored.replica.requiresFullRefresh && restored.projectSlug == target.projectSlug) {
-                            _projectStates.update { it + (target.projectMfid to ProjectSyncState.Ready(restored.replica.lastSuccessfulSyncAt)) }
+                            if (repository.isCacheEpochCurrent(epoch)) {
+                                _projectStates.update { it + (target.projectMfid to ProjectSyncState.Ready(restored.replica.lastSuccessfulSyncAt)) }
+                            }
                             return@withLock restored
                         }
                         requiresFullRefresh = true
@@ -149,10 +153,14 @@ class DataSyncManager(private val repository: CrucibleRepository) {
                     _projectStates.update { it + (target.projectMfid to ProjectSyncState.Ready(content.replica.lastSuccessfulSyncAt)) }
                     content
                 } catch (error: CancellationException) {
-                    _projectStates.update { it - target.projectMfid }
+                    if (repository.isCacheEpochCurrent(epoch)) {
+                        _projectStates.update { it - target.projectMfid }
+                    }
                     throw error
                 } catch (error: Exception) {
-                    _projectStates.update { it + (target.projectMfid to ProjectSyncState.Failed(error.message ?: "Sync failed")) }
+                    if (repository.isCacheEpochCurrent(epoch)) {
+                        _projectStates.update { it + (target.projectMfid to ProjectSyncState.Failed(error.message ?: "Sync failed")) }
+                    }
                     throw error
                 }
             }
@@ -187,11 +195,15 @@ class DataSyncManager(private val repository: CrucibleRepository) {
         markProjectForFullRefresh(PlatformProjectCacheStore(context), accountId, projectMfid)
 
     internal suspend fun markProjectForFullRefresh(store: ProjectCacheStore, accountId: String, projectMfid: String) {
+        val epoch = repository.captureCacheEpoch()
         val owner = repository.projectCacheOwner(accountId)
         projectMutex(projectMfid).withLock {
             val current = store.loadContent(owner, projectMfid) ?: return@withLock
+            if (!repository.isCacheEpochCurrent(epoch)) return@withLock
             store.saveContent(owner, current.requireFullRefresh())
-            _projectStates.update { it + (projectMfid to ProjectSyncState.RefreshRequired) }
+            if (repository.isCacheEpochCurrent(epoch)) {
+                _projectStates.update { it + (projectMfid to ProjectSyncState.RefreshRequired) }
+            }
         }
     }
 
@@ -199,10 +211,14 @@ class DataSyncManager(private val repository: CrucibleRepository) {
         removeProject(PlatformProjectCacheStore(context), accountId, projectMfid)
 
     internal suspend fun removeProject(store: ProjectCacheStore, accountId: String, projectMfid: String) {
+        val epoch = repository.captureCacheEpoch()
+        val owner = repository.projectCacheOwner(accountId)
         projectMutex(projectMfid).withLock {
-            store.removeContent(repository.projectCacheOwner(accountId), projectMfid)
-            repository.removePersistedProjectData(projectMfid)
-            _projectStates.update { it - projectMfid }
+            store.removeContent(owner, projectMfid)
+            if (repository.isCacheEpochCurrent(epoch)) {
+                repository.removePersistedProjectData(projectMfid)
+                _projectStates.update { it - projectMfid }
+            }
         }
     }
 
@@ -210,9 +226,13 @@ class DataSyncManager(private val repository: CrucibleRepository) {
         retainProjects(PlatformProjectCacheStore(context), accountId, projectMfids)
 
     internal suspend fun retainProjects(store: ProjectCacheStore, accountId: String, projectMfids: Set<String>) {
-        store.retainContents(repository.projectCacheOwner(accountId), projectMfids)
-        repository.retainPersistedProjectData(projectMfids)
-        _projectStates.update { states -> states.filterKeys { it in projectMfids } }
+        val epoch = repository.captureCacheEpoch()
+        val owner = repository.projectCacheOwner(accountId)
+        store.retainContents(owner, projectMfids)
+        if (repository.isCacheEpochCurrent(epoch)) {
+            repository.retainPersistedProjectData(projectMfids)
+            _projectStates.update { states -> states.filterKeys { it in projectMfids } }
+        }
     }
 
     suspend fun syncAll(

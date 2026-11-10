@@ -4,4 +4,6 @@
     <exclude domain="file" path="projects_cache.json"/>
     <exclude domain="file" path="project_contents_cache.json"/>
     <exclude domain="file" path="project_cache"/>
+    <exclude domain="sharedpref" path="crucible_secure_credentials.xml"/>
+    <exclude domain="root" path="app_webview"/>
 </full-backup-content>

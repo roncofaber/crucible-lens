@@ -41,8 +41,8 @@ fun ScrollToTopButton(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + scaleIn(),
-        exit = fadeOut() + scaleOut(),
+        enter = fadeIn(EffectsDefaultSpring) + scaleIn(EffectsDefaultSpring),
+        exit = fadeOut(EffectsDefaultSpring) + scaleOut(EffectsDefaultSpring),
         modifier = modifier
     ) {
         FloatingActionButton(
