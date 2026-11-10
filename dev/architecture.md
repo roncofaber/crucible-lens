@@ -43,6 +43,7 @@ There is no `src/main/` - the module uses `com.android.kotlin.multiplatform.libr
 crucible.lens
 ├── data
 │   ├── api/          CrucibleApiService (Ktor), ApiClient, ApiResult sealed class
+│   ├── auth/         OAuth discovery, PKCE, callback validation, token refresh, and logout
 │   ├── cache/        ObservableCache (generic in-memory TTL cache), PersistentProjectCache
 │   ├── model/        CrucibleResource.kt - all data classes
 │   ├── network/      ConnectivityObserver (expect/actual)
@@ -99,7 +100,28 @@ All JSON models use `@Serializable` + `@SerialName("snake_case")`. The decoder s
 
 ## API (`data/api/`)
 
-Ktor-based `CrucibleApiService`. The base URL and manual API key are user-configurable. Authenticated requests use Bearer authorization with an API key, plus `Crucible-Privilege-Mode: <normal|elevated>` (defaulting to `normal` and resetting on credential or server changes).
+Ktor-based `CrucibleApiService`. The base URL and manual API key are user-configurable. Authenticated requests use Bearer authorization with either an API key or an OAuth access token, plus `Crucible-Privilege-Mode: <normal|elevated>` (defaulting to `normal` and resetting on credential or server changes). Redirects are disabled for authenticated API calls.
+
+### Browser authentication (`data/auth/`)
+
+`BrowserLoginViewModel` starts discovery and opens the system browser through the existing platform browser abstraction. `OAuthSessionManager` uses authorization-code PKCE with a cryptographically random verifier and state, S256, and a ten-minute pending attempt held only in memory. The callback must match the exact HTTPS app-link URI, state, and issuer, with no duplicate critical parameters. Android `MainActivity` and iOS `IosDeepLinkHandler` deliver it to `OAuthCallbackHandler`; `NavGraph` consumes it once. Process death requires restarting sign-in. The route is `Screen.BrowserLogin`.
+
+`OAuthClient` performs discovery, URL-encoded token exchange, refresh, and revocation on a separate client without redirects or request logging. Metadata must identify the configured HTTPS issuer, advertise S256 and public-client authentication, and keep endpoints within that API. The public client sends `client_id` without a secret. The protocol follows nano-crucible's current browser flow; native callback deployment requirements are in [platform parity](platform-parity.md#browser-sign-in-deployment).
+
+Both access and refresh tokens, expiry, issuer, and a stable session ID are serialized into the existing `SecureCredentialStore`. Legacy raw API keys still load. OAuth tokens never appear in the editable API-key preference or in synced account preferences. Android uses Keystore-backed AES-GCM; iOS uses a device-only Keychain item.
+
+`ApiClient` uses Ktor's `HttpSend` interceptor to obtain a token before each request and retry a 401 once. `OAuthSessionManager` serializes rotation with a mutex, refreshes within sixty seconds of expiry, persists the new token pair, and rejects stale session or server requests. A stable session ID keeps refreshes from clearing caches or restarting project synchronization. An invalid refresh grant or a failure to save rotated tokens ends the local session; transient network failures preserve it. Token exchange and rotation finish persistence or revocation despite caller cancellation.
+
+Logout clears local credentials and account state, then attempts refresh-token revocation. A failed remote revocation is reported while local logout remains effective. Switching API servers or entering an API key ends the previous browser session. Browser/provider cookies belong to the system browser and are not cleared by app logout. Servers without OAuth discovery offer manual API-key sign-in.
+
+Every response is wrapped - always branch on both arms:
+
+```kotlin
+sealed class ApiResult<out T> {
+    data class Success<T>(val data: T) : ApiResult<T>()
+    data class Error(val code: Int, val message: String) : ApiResult<Nothing>()
+}
+```
 
 ### Endpoints
 
@@ -452,7 +474,7 @@ A platform-agnostic interface backed by DataStore on Android and NSUserDefaults 
 
 | Scope | Values | Storage |
 |---|---|---|
-| Credential | API key | `SecureCredentialStore`: Android Keystore-backed AES-GCM or an iOS device-only Keychain item. The legacy `api_key` preference is removed only after verified migration. |
+| Credential | Manual API key or OAuth token pair, expiry, issuer, and session ID | `SecureCredentialStore`: Android Keystore-backed AES-GCM or an iOS device-only Keychain item. The legacy `api_key` preference is removed only after verified migration. |
 | Account selection | Active account ID | Global preference used to select a hashed `account_preferences_{sha256}` record. Identity preference is `uniqueId` (ORCID or MFID), username, then email. |
 | Account-specific | User profile and ORCID, last visited resource, pinned, archived, and synced projects, sync setup, pinned and hidden instruments, recent-resource recording toggle (`recordRecentResources`), preferences ETag (`preferencesEtag`), and resource history | One serialized `AccountPreferencesData` record per account. Switching or signing out replaces the active flows so data cannot leak between accounts. Cross-device preferences (`pinned_projects`, `archived_projects`, `record_recent_resources`, `lens.pinned_instruments`, `lens.hidden_instruments`) and recent resource history sync with `/account/preferences` and `/account/recent-resources`. |
 | App-wide | API and Graph Explorer URLs, theme mode, accent and contrast, dynamic color, floating scan button, group-by settings, default project tab, and search result limits | Platform preference store, shared across accounts. |
@@ -499,6 +521,7 @@ Build CI on tag only is deliberate. `.github/workflows/release.yml` fires on a `
 | `CrucibleApiServicePhase2Test` | Account preferences ETag/If-Match synchronization, recent-resource history endpoints, lineage graph requests, and deletion request endpoints |
 | `CrucibleApiServicePrivilegeAndV31Test` | V3.1 privilege, capability, and administrative endpoint contract coverage |
 | `DatasetFileUploaderTest` | Signed multipart initiation, parallel parts, retry checkpoints, status pagination, completion, and post-upload failures |
+| `OAuthTest` | PKCE vector, discovery and callback validation, exchange/refresh forms, secure envelope, concurrent rotation, bounded 401 retry, cancellation, storage failure, logout, and server isolation |
 | `ProjectContentMergeTest` | Assigned and shared project resource deduplication, assigned-record precedence, shared-row marking, and partial-source failure retention |
 | `ThumbnailMutationStateTest` | Dataset- and operation-scoped thumbnail mutation progress and errors |
 | `DateTimeUtilsTest` | Offset and timezone-less filter timestamp normalization plus invalid-input preservation |

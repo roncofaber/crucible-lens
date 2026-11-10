@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
 import crucible.lens.data.api.ApiResult
+import crucible.lens.data.auth.OAuthSessionManager
 import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.data.model.DeletionRequestRead
 import crucible.lens.data.model.DeletionReviewDecision
@@ -78,7 +79,8 @@ val EditUiState.Editing.usernameFormatValid: Boolean
 class AccountViewModel(
     private val prefs: AppPreferences,
     private val apiClient: ApiClient,
-    private val repository: CrucibleRepository
+    private val repository: CrucibleRepository,
+    private val sessions: OAuthSessionManager
 ) : ViewModel() {
 
     private val _profileState = MutableStateFlow<ProfileUiState>(ProfileUiState.Idle)
@@ -107,6 +109,10 @@ class AccountViewModel(
 
     val currentApiKey: StateFlow<String?> = prefs.apiKey
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val oauthSession = prefs.oauthSession
+    private val _credentialError = MutableStateFlow<String?>(null)
+    val credentialError = _credentialError.asStateFlow()
 
     val recordRecentResources: StateFlow<Boolean> = prefs.recordRecentResources
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
@@ -149,6 +155,7 @@ class AccountViewModel(
     val reviewerInfo: StateFlow<Map<String, User>> = _reviewerInfo.asStateFlow()
 
     private var usernameCheckJob: Job? = null
+    private var profileJob: Job? = null
 
     fun setRecordRecentResources(enabled: Boolean) {
         viewModelScope.launch {
@@ -167,14 +174,15 @@ class AccountViewModel(
     }
 
     fun loadProfile() {
-        viewModelScope.launch {
+        profileJob?.cancel()
+        profileJob = viewModelScope.launch {
             // Instant: show cached profile from DataStore
             val cached = prefs.userProfile.first()
             if (cached != null) {
                 _profileState.value = ProfileUiState.Loaded(cached)
             } else {
                 val apiKey = prefs.apiKey.first()
-                if (apiKey.isNullOrBlank()) {
+                if (apiKey.isNullOrBlank() && sessions.session == null) {
                     _profileState.value = ProfileUiState.NotLoggedIn
                     return@launch
                 }
@@ -186,8 +194,9 @@ class AccountViewModel(
     }
 
     private suspend fun fetchProfileFromApi() {
+        val authenticationId = apiClient.getAuthenticationId()
         val apiKey = prefs.apiKey.first()
-        if (apiKey.isNullOrBlank()) {
+        if (apiKey.isNullOrBlank() && sessions.session == null) {
             _profileState.value = ProfileUiState.NotLoggedIn
             repository.invalidateMyJoinRequests()
             repository.invalidateDeletionRequests()
@@ -198,6 +207,7 @@ class AccountViewModel(
         }
         when (val result = apiClient.service.getProfile()) {
             is ApiResult.Success -> {
+                if (apiClient.getAuthenticationId() != authenticationId) return
                 val user = result.data
                 val accountId = accountIdFor(user)
                 if (accountId == null) {
@@ -213,6 +223,7 @@ class AccountViewModel(
                 }
             }
             is ApiResult.Error -> {
+                if (apiClient.getAuthenticationId() != authenticationId) return
                 if (_profileState.value !is ProfileUiState.Loaded) {
                     _profileState.value = ProfileUiState.Error("Could not load profile (${result.code})")
                 }
@@ -386,12 +397,15 @@ class AccountViewModel(
         if (_editState.value is EditUiState.Saving) return
         _editState.value = EditUiState.Saving
         viewModelScope.launch {
-            when (val result = apiClient.service.updateProfile(
+            val authenticationId = apiClient.getAuthenticationId()
+            val result = apiClient.service.updateProfile(
                 firstName = draft.firstName.trim().ifBlank { null },
                 lastName = draft.lastName.trim().ifBlank { null },
                 email = draft.email.trim().ifBlank { null },
                 username = draft.username.trim().ifBlank { null }
-            )) {
+            )
+            if (apiClient.getAuthenticationId() != authenticationId) return@launch
+            when (result) {
                 is ApiResult.Success -> {
                     val previous = (_profileState.value as? ProfileUiState.Loaded)?.user
                     val updatedUser = result.data.copy(
@@ -415,9 +429,17 @@ class AccountViewModel(
     }
 
     fun saveApiKey(key: String) {
+        profileJob?.cancel()
         viewModelScope.launch {
-            prefs.deactivateAccount()
-            prefs.saveApiKey(key)
+            try {
+                sessions.useApiKey(key)
+                _credentialError.value = null
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _credentialError.value = "Could not save the API key securely. Please try again."
+                return@launch
+            }
             apiClient.setApiKey(key)
             repository.invalidateAll()
             _editState.value = EditUiState.Idle
@@ -435,9 +457,17 @@ class AccountViewModel(
 
     fun signOut() {
         usernameCheckJob?.cancel()
+        profileJob?.cancel()
         viewModelScope.launch {
-            prefs.deactivateAccount()
-            prefs.clearApiKey()
+            try {
+                val revoked = sessions.signOut()
+                _credentialError.value = if (revoked) null else "Signed out on this device. The server could not be reached to end the session remotely."
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _credentialError.value = "Could not clear the saved credentials. Please try signing out again."
+                return@launch
+            }
             apiClient.setApiKey("")
             repository.invalidateAll()
             _profileState.value = ProfileUiState.NotLoggedIn

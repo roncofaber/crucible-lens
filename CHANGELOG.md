@@ -4,6 +4,7 @@
 
 ### Added
 
+- Browser sign-in now supports PKCE, secure session storage, automatic refresh, and logout revocation on configured OAuth servers, with API-key fallback
 - Search, project, and instrument filters now offer contextual facet counts, visibility and ownership filters, missing-field filters, activity sorting, and dataset keyword/data type filters
 - Recent browsing history and pinned, archived, or hidden projects and instruments now synchronize across devices, with history removal and a recording toggle
 - Sample and dataset pages now offer multi-hop lineage exploration and deletion impact previews, with deletion review queues for eligible reviewers
@@ -22,7 +23,7 @@
 - Create and edit forms retain fields across metadata and file selection and avoid duplicate records when retrying failed metadata saves
 - Account and management screens retain loaded content during partial refresh failures and reject stale responses or overlapping edits
 - API compatibility fixes cover pagination, join requests, identity links, owner/date filters, and connection diagnostics
-- Android backups exclude legacy credentials and WebView state
+- Android backups exclude legacy credentials and WebView state; browser sign-in stores OAuth tokens only in secure device storage
 - iOS offline project data survives system cache cleanup, and sharing and image picking work over active sheets and on iPad
 
 ## [0.9.0-alpha.1] - 2026-09-01

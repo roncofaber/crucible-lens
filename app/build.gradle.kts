@@ -158,9 +158,6 @@ kotlin {
                 // Navigation (multiplatform, 2.8+)
                 implementation(libs.androidx.navigation.compose)
 
-                // Multiplatform WebView (ORCID login)
-                api(libs.compose.webview.multiplatform)
-
                 // QR code scanning (EasyQRScan - KMP, handles lifecycle correctly)
                 implementation(libs.easyqrscan.scanner)
 

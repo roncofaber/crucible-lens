@@ -111,7 +111,7 @@ class CrucibleApiService(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private fun HttpRequestBuilder.authHeaders() {
-        header("Authorization", "Bearer $apiKey")
+        if (apiKey.isNotBlank()) header("Authorization", "Bearer $apiKey")
         header("Crucible-Privilege-Mode", privilegeMode.apiValue)
     }
 

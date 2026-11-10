@@ -2,6 +2,7 @@ package crucible.lens.data.util
 
 expect object PlatformCrypto {
     fun sha256Hex(bytes: ByteArray): String
+    fun randomBytes(size: Int): ByteArray
 }
 
 // CRC32C (Castagnoli) — pure Kotlin, no platform dependency.

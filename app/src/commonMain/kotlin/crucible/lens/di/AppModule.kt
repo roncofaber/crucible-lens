@@ -1,6 +1,9 @@
 package crucible.lens.di
 
 import crucible.lens.data.api.ApiClient
+import crucible.lens.data.auth.OAuthClient
+import crucible.lens.data.auth.OAuthSessionManager
+import crucible.lens.ui.settings.BrowserLoginViewModel
 import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.data.sync.DataSyncManager
 import crucible.lens.ui.create.CreateDatasetViewModel
@@ -34,7 +37,9 @@ import org.koin.dsl.module
  * and combined with this module in initKoin().
  */
 val appModule = module {
-    single { ApiClient() }
+    single { OAuthClient() }
+    single { OAuthSessionManager(get(), get()) }
+    single { ApiClient(get()) }
     single { CrucibleRepository(get()) }
     single { DataSyncManager(get()) }
 
@@ -43,6 +48,7 @@ val appModule = module {
     viewModelOf(::LinkResourceViewModel)
     viewModelOf(::HomeViewModel)
     viewModelOf(::AccountViewModel)
+    viewModelOf(::BrowserLoginViewModel)
     viewModelOf(::UserProfileViewModel)
     viewModelOf(::ServiceAccountsViewModel)
     viewModelOf(::SearchViewModel)

@@ -19,6 +19,7 @@ interface AppPreferences {
     // StateFlows — always have a current value, no initial value needed at collection sites
     val isLoaded: StateFlow<Boolean>
     val apiKey: StateFlow<String?>
+    val oauthSession: StateFlow<crucible.lens.data.auth.OAuthSession?>
     val activeAccountId: StateFlow<String?>
     val apiBaseUrl: StateFlow<String>
     val graphExplorerUrl: StateFlow<String>
@@ -49,6 +50,7 @@ interface AppPreferences {
 
     // Saves
     suspend fun saveApiKey(key: String)
+    suspend fun saveOAuthSession(session: crucible.lens.data.auth.OAuthSession)
     suspend fun activateAccount(accountId: String)
     suspend fun deactivateAccount()
     suspend fun saveApiBaseUrl(url: String)

@@ -41,7 +41,7 @@ sealed class Screen(val route: String) {
     }
     object History : Screen("history")
     object Search : Screen("search")
-    object OrcidLogin : Screen("orcid-login")
+    object BrowserLogin : Screen("browser-login")
     object CreateSample : Screen("create-sample?projectId={projectId}") {
         fun createRoute(projectId: String? = null) =
             if (projectId != null) "create-sample?projectId=${encodeRouteSegment(projectId)}" else "create-sample?projectId="

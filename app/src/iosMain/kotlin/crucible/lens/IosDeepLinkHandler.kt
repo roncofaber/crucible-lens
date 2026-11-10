@@ -10,6 +10,7 @@ object IosDeepLinkHandler {
     val deepLinkTarget = _deepLinkTarget.asStateFlow()
 
     fun handleUrl(url: String) {
+        if (crucible.lens.data.auth.OAuthCallbackHandler.handle(url)) return
         _deepLinkTarget.value = parseDeepLink(url)
     }
 

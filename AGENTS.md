@@ -100,7 +100,7 @@ Use the `release` skill for every release. The ordering, changelog consolidation
 
 ## API rules
 
-- Send `Authorization: Bearer {apiKey}` on authenticated calls.
+- API keys and OAuth access tokens use Bearer authorization. `OAuthSessionManager` owns browser PKCE, secure token persistence, serialized refresh, and logout; `ApiClient` supplies OAuth headers and retries a 401 once. Bind sessions to their issuer and use the stable authentication ID for cache invalidation, never the rotating access token.
 - Select pagination by response shape: `fetchAllPagesCursor` for keyset collections (including samples, datasets, projects, instruments, join requests, and deletion requests), `fetchAllPages` for offset collections, and no pagination helper for intentionally bounded search results. Search endpoints return paginated envelopes even when only the first page is used.
 - Scientific metadata is not accepted in sample or dataset create/update DTOs. Create and edit flows require a structural request followed by a dedicated metadata request.
 - Metadata `POST` and `PATCH` return `ApiResult<JsonObject>`. On edit, use `diffMetadataWrite`: use `PATCH` for additions and replacements, or `POST ?overwrite=true` with the complete object when a key was deleted. On create, use a plain metadata `POST`.

@@ -29,6 +29,8 @@ class IosAppPreferences(
 
     private val _apiKey = MutableStateFlow<String?>(null)
     override val apiKey: StateFlow<String?> = _apiKey.asStateFlow()
+    private val _oauthSession = MutableStateFlow<crucible.lens.data.auth.OAuthSession?>(null)
+    override val oauthSession = _oauthSession.asStateFlow()
 
     private val _activeAccountId = MutableStateFlow<String?>(null)
     override val activeAccountId: StateFlow<String?> = _activeAccountId.asStateFlow()
@@ -53,10 +55,12 @@ class IosAppPreferences(
         }
         scope.launch {
             try {
-                _apiKey.value = credentialManager.loadAndMigrate(
+                val stored = decodeCredentials(credentialManager.loadAndMigrate(
                     legacyCredential = { settings.getStringOrNull("api_key") },
                     removeLegacyCredential = { settings.remove("api_key") }
-                )
+                ))
+                _oauthSession.value = stored.oauthSession
+                _apiKey.value = stored.apiKey
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -152,7 +156,15 @@ class IosAppPreferences(
     override suspend fun saveApiKey(key: String) {
         credentialManager.save(key)
         settings.remove("api_key")
-        _apiKey.value = key
+        _oauthSession.value = null
+        _apiKey.value = key.takeIf { it.isNotBlank() }
+    }
+
+    override suspend fun saveOAuthSession(session: crucible.lens.data.auth.OAuthSession) {
+        credentialManager.save(encodeCredentials(session))
+        settings.remove("api_key")
+        _apiKey.value = null
+        _oauthSession.value = session
     }
 
     override suspend fun activateAccount(accountId: String) {
@@ -222,6 +234,7 @@ class IosAppPreferences(
         credentialManager.clear()
         settings.remove("api_key")
         _apiKey.value = null
+        _oauthSession.value = null
     }
 
     override suspend fun togglePinnedProject(id: String) {

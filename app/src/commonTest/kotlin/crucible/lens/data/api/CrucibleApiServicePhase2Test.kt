@@ -181,6 +181,13 @@ class CrucibleApiServicePhase2Test {
 }
 
 internal class FakePhase2AppPreferences : AppPreferences {
+    override val oauthSession = MutableStateFlow<crucible.lens.data.auth.OAuthSession?>(null)
+    var failCredentialSave = false
+    override suspend fun saveOAuthSession(session: crucible.lens.data.auth.OAuthSession) {
+        check(!failCredentialSave) { "Secure storage unavailable" }
+        apiKey.value = null
+        oauthSession.value = session
+    }
     override val isLoaded: StateFlow<Boolean> = MutableStateFlow(true)
     override val apiKey = MutableStateFlow<String?>("test-key")
     override val activeAccountId = MutableStateFlow<String?>("account-1")
@@ -211,7 +218,7 @@ internal class FakePhase2AppPreferences : AppPreferences {
     override val peopleResultLimit = MutableStateFlow(AppPreferences.DEFAULT_SEARCH_RESULT_LIMIT)
     override val projectResultLimit = MutableStateFlow(AppPreferences.DEFAULT_SEARCH_RESULT_LIMIT)
 
-    override suspend fun saveApiKey(key: String) { apiKey.value = key }
+    override suspend fun saveApiKey(key: String) { oauthSession.value = null; apiKey.value = key }
     override suspend fun activateAccount(accountId: String) { activeAccountId.value = accountId }
     override suspend fun deactivateAccount() { activeAccountId.value = null }
     override suspend fun saveApiBaseUrl(url: String) { apiBaseUrl.value = url }
@@ -222,7 +229,7 @@ internal class FakePhase2AppPreferences : AppPreferences {
     override suspend fun saveUseDynamicColor(enabled: Boolean) {}
     override suspend fun saveLastVisitedResource(uuid: String, name: String) {}
     override suspend fun saveFloatingScanButton(enabled: Boolean) {}
-    override suspend fun clearApiKey() { apiKey.value = null }
+    override suspend fun clearApiKey() { apiKey.value = null; oauthSession.value = null }
     override suspend fun togglePinnedProject(id: String) {}
     override suspend fun setPinnedProjects(ids: Set<String>) { pinnedProjects.value = ids }
     override suspend fun toggleArchivedProject(id: String) {}

@@ -23,6 +23,7 @@ import crucible.lens.data.model.JoinRequest
 import crucible.lens.data.model.PrivilegeMode
 import crucible.lens.data.model.User
 import crucible.lens.data.util.formatDateTime
+import crucible.lens.data.util.linkedOrcid
 import crucible.lens.data.util.userDisplayName
 import crucible.lens.platform.copyToClipboard
 import crucible.lens.platform.getPlatformContext
@@ -42,7 +43,7 @@ fun AccountScreen(
     viewModel: AccountViewModel,
     onBack: () -> Unit,
     onHome: () -> Unit,
-    onNavigateToOrcidLogin: () -> Unit,
+    onNavigateToBrowserLogin: () -> Unit,
     onAccountCredentialsChanging: () -> Unit = {},
     onUserClick: (String) -> Unit = {},
     onResourceClick: (resourceType: String, resourceId: String) -> Unit = { _, _ -> }
@@ -69,6 +70,8 @@ fun AccountScreen(
     var submittedDeletionExpanded by remember { mutableStateOf(false) }
     var pendingDeletionReview by remember { mutableStateOf<Pair<DeletionRequestRead, DeletionReviewDecision>?>(null) }
     val currentApiKey by viewModel.currentApiKey.collectAsStateWithLifecycle()
+    val oauthSession by viewModel.oauthSession.collectAsStateWithLifecycle()
+    val credentialError by viewModel.credentialError.collectAsStateWithLifecycle()
     var apiKeyInput by remember { mutableStateOf("") }
     var apiKeyVisible by remember { mutableStateOf(false) }
 
@@ -91,11 +94,7 @@ fun AccountScreen(
             apiKeyInput = currentApiKey!!
         }
     }
-    // Keyed on currentApiKey (not Unit) so a key set outside this screen's own save flow -
-    // e.g. OrcidLoginScreen writes the key straight to prefs/ApiClient without going through
-    // this ViewModel - still triggers a profile refresh once the key change propagates here,
-    // instead of leaving a stale pre-login profileState until the screen is recreated.
-    LaunchedEffect(currentApiKey) { viewModel.loadProfile() }
+    LaunchedEffect(currentApiKey, oauthSession?.sessionId) { viewModel.loadProfile() }
 
     if (showSignOutDialog) {
         ConfirmationDialog(
@@ -179,10 +178,11 @@ fun AccountScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            credentialError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             when (profileState) {
                 is ProfileUiState.Idle, is ProfileUiState.Loading -> LoadingContent(title = "Loading account")
                 is ProfileUiState.NotLoggedIn -> NotLoggedInCard(
-                    onNavigateToOrcidLogin = onNavigateToOrcidLogin,
+                    onNavigateToBrowserLogin = onNavigateToBrowserLogin,
                     apiKeyInput = apiKeyInput,
                     apiKeyVisible = apiKeyVisible,
                     onApiKeyChanged = { apiKeyInput = it },
@@ -617,13 +617,13 @@ private fun ProfileCard(
                 }
             }
 
-            // ORCID row — always read-only, tappable
-            if (!user.uniqueId.isNullOrBlank()) {
+            val linkedOrcid = user.linkedOrcid()
+            if (linkedOrcid != null) {
                 HorizontalDivider()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { openUrl(platformCtx, "https://orcid.org/${user.uniqueId}") }
+                        .clickable { openUrl(platformCtx, "https://orcid.org/$linkedOrcid") }
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -643,7 +643,7 @@ private fun ProfileCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            user.uniqueId,
+                            linkedOrcid,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -711,7 +711,7 @@ private fun JoinRequestRow(request: JoinRequest, reviewer: User?, onUserClick: (
     ) {
         AppIcon(AppIcons.Project, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Column(modifier = Modifier.weight(1f)) {
-            Text(request.groupName, style = MaterialTheme.typography.bodyMedium)
+            Text(request.projectLabel, style = MaterialTheme.typography.bodyMedium)
             Text(formatDateTime(request.requestTime), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val reviewerId = request.reviewerId
             if (reviewerId != null) {
@@ -730,7 +730,7 @@ private fun JoinRequestRow(request: JoinRequest, reviewer: User?, onUserClick: (
 
 @Composable
 private fun NotLoggedInCard(
-    onNavigateToOrcidLogin: () -> Unit,
+    onNavigateToBrowserLogin: () -> Unit,
     apiKeyInput: String,
     apiKeyVisible: Boolean,
     onApiKeyChanged: (String) -> Unit,
@@ -745,8 +745,8 @@ private fun NotLoggedInCard(
         ) {
             AppIcon(AppIcons.User, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Sign in to view and edit your profile", style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = onNavigateToOrcidLogin, modifier = Modifier.fillMaxWidth()) {
-                Text("Sign in with ORCID")
+            Button(onClick = onNavigateToBrowserLogin, modifier = Modifier.fillMaxWidth()) {
+                Text("Sign in with browser")
             }
             HorizontalDivider()
             Text("Or enter your API key directly", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

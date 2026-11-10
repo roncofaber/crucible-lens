@@ -125,7 +125,7 @@ class CrucibleRepository(
     private val preferencesSyncMutex = Mutex()
 
     fun activateCacheScope(accountId: String?) {
-        val scope = RepositoryCacheScope(accountId, apiClient.getBaseUrl(), apiClient.getApiKey())
+        val scope = RepositoryCacheScope(accountId, apiClient.getBaseUrl(), apiClient.getAuthenticationId())
         if (activeCacheScope.value == scope) return
         activeCacheScope.value = scope
         invalidateAll()
@@ -1181,7 +1181,7 @@ class CrucibleRepository(
     }
 
     suspend fun syncRecentResources(prefs: AppPreferences, limit: Int = 50): ApiResult<List<RecentResourceRead>> {
-        if (apiClient.getApiKey().isBlank()) return ApiResult.Success(emptyList())
+        if (apiClient.getAuthenticationId().isBlank()) return ApiResult.Success(emptyList())
         val epoch = cacheEpoch.capture()
         return api.getRecentResources(limit).also { result ->
             if (result is ApiResult.Success && cacheEpoch.isCurrent(epoch)) {
@@ -1209,26 +1209,26 @@ class CrucibleRepository(
             resourceTypeObservableCache.put(uuid, resourceType)
         }
         prefs.addToHistory(uuid = uuid, name = name, resourceType = resourceType, projectId = projectId)
-        if (apiClient.getApiKey().isNotBlank() && cacheEpoch.isCurrent(epoch)) {
+        if (apiClient.getAuthenticationId().isNotBlank() && cacheEpoch.isCurrent(epoch)) {
             api.recordRecentResource(uuid)
         }
     }
 
     suspend fun deleteRecentResourceItem(prefs: AppPreferences, uuid: String): ApiResult<Boolean> {
         prefs.removeFromHistory(uuid)
-        if (apiClient.getApiKey().isBlank()) return ApiResult.Success(true)
+        if (apiClient.getAuthenticationId().isBlank()) return ApiResult.Success(true)
         return api.deleteRecentResource(uuid)
     }
 
     suspend fun clearAllRecentResources(prefs: AppPreferences): ApiResult<Boolean> {
         prefs.clearHistory()
-        if (apiClient.getApiKey().isBlank()) return ApiResult.Success(true)
+        if (apiClient.getAuthenticationId().isBlank()) return ApiResult.Success(true)
         return api.clearRecentResources()
     }
 
     suspend fun syncAccountPreferences(prefs: AppPreferences): ApiResult<AccountPreferencesEnvelope> =
         preferencesSyncMutex.withLock {
-            if (apiClient.getApiKey().isBlank()) {
+            if (apiClient.getAuthenticationId().isBlank()) {
                 return@withLock ApiResult.Error(401, "Sign in to continue")
             }
             val epoch = cacheEpoch.capture()
@@ -1247,7 +1247,7 @@ class CrucibleRepository(
         prefs: AppPreferences,
         patch: JsonObject
     ): ApiResult<AccountPreferencesEnvelope> = preferencesSyncMutex.withLock {
-        if (apiClient.getApiKey().isBlank()) {
+        if (apiClient.getAuthenticationId().isBlank()) {
             return@withLock ApiResult.Error(401, "Sign in to continue")
         }
         val epoch = cacheEpoch.capture()

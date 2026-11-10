@@ -38,7 +38,9 @@ import crucible.lens.ui.scanner.ScannerScreen
 import crucible.lens.ui.search.SearchScreen
 import crucible.lens.ui.settings.SettingsScreen
 import crucible.lens.ui.settings.ApiSettingsScreen
-import crucible.lens.ui.settings.OrcidLoginScreen
+import crucible.lens.ui.settings.BrowserLoginScreen
+import crucible.lens.data.auth.OAuthSessionManager
+import crucible.lens.data.auth.OAuthCallbackHandler
 import crucible.lens.ui.settings.AppearanceSettingsScreen
 import crucible.lens.ui.settings.CacheSettingsScreen
 import crucible.lens.ui.settings.SearchSettingsScreen
@@ -130,12 +132,15 @@ fun NavGraph(
     val apiClient = koinInject<ApiClient>()
     val repository = koinInject<CrucibleRepository>()
     val dataSyncManager = koinInject<DataSyncManager>()
+    val sessions = koinInject<OAuthSessionManager>()
 
     // ── Preference state ──────────────────────────────────────────────────────
-    val apiKey by prefs.apiKey.collectAsStateWithLifecycle()
+    val storedApiKey by prefs.apiKey.collectAsStateWithLifecycle()
+    val oauthSession by prefs.oauthSession.collectAsStateWithLifecycle()
     val activeAccountId by prefs.activeAccountId.collectAsStateWithLifecycle()
     val storedApiBaseUrl by prefs.apiBaseUrl.collectAsStateWithLifecycle()
     val apiBaseUrl = migrateOfficialApiBaseUrl(storedApiBaseUrl)
+    val apiKey = oauthSession?.takeIf { it.apiBaseUrl == apiBaseUrl.trimEnd('/') }?.sessionId ?: storedApiKey
     val isApiV3MigrationPending = apiBaseUrl != storedApiBaseUrl
     val graphExplorerUrl by prefs.graphExplorerUrl.collectAsStateWithLifecycle()
     val themeMode by prefs.themeMode.collectAsStateWithLifecycle()
@@ -163,10 +168,20 @@ fun NavGraph(
     val userOrcid = userProfile?.uniqueId
 
     SideEffect {
-        apiClient.setApiKey(apiKey.orEmpty())
+        apiClient.setApiKey(storedApiKey.orEmpty())
         apiClient.setBaseUrl(apiBaseUrl)
         repository.activateCacheScope(activeAccountId)
         dataSyncManager.activateCacheScope(activeAccountId)
+    }
+
+    LaunchedEffect(sessions) {
+        OAuthCallbackHandler.callback.collect { value ->
+            if (value != null) {
+                OAuthCallbackHandler.consume()?.let { sessions.completeLogin(it) }
+                val error = sessions.loginState.value as? crucible.lens.data.auth.BrowserLoginState.Error
+                if (error != null) showToast(platformCtx, error.message)
+            }
+        }
     }
 
     LaunchedEffect(storedApiBaseUrl) {
@@ -269,7 +284,7 @@ fun NavGraph(
     }
 
     // Applies regardless of which screen is currently showing (deep links included) and
-    // regardless of sign-in path (ORCID webview or a pasted API key) - both funnel into this
+    // regardless of sign-in path (browser or a pasted API key) - both funnel into this
     // same userProfile flow. Re-fires only when apiKey/userProfile actually change, so "Skip for
     // now" (which sets the flag before popping back) doesn't get immediately re-triggered by
     // recomposition; it's only re-evaluated on the next real profile change, e.g. next launch.
@@ -582,26 +597,37 @@ fun NavGraph(
             ApiSettingsScreen(
                 currentApiBaseUrl = apiBaseUrl,
                 currentGraphExplorerUrl = graphExplorerUrl,
-                onApiBaseUrlSave = { url -> scope.launch { prefs.saveApiBaseUrl(url); apiClient.setBaseUrl(url); repository.invalidateAll(); PersistentProjectCache.clear(platformCtx) } },
+                onApiBaseUrlSave = { url -> scope.launch {
+                    try {
+                        if (url.trimEnd('/') != apiBaseUrl.trimEnd('/')) {
+                            val revoked = sessions.signOut()
+                            apiClient.setApiKey("")
+                            if (!revoked) showToast(platformCtx, "Signed out locally. The previous server could not end the session remotely.")
+                        }
+                        prefs.saveApiBaseUrl(url)
+                        apiClient.setBaseUrl(url)
+                        repository.invalidateAll()
+                        PersistentProjectCache.clear(platformCtx)
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        showToast(platformCtx, "Could not update the server or clear saved credentials. Please try again.")
+                    }
+                } },
                 onGraphExplorerUrlSave = { url -> scope.launch { prefs.saveGraphExplorerUrl(url) } },
                 onBack = navigateBack,
                 onHome = navigateHome
             )
         }
 
-        composable(Screen.OrcidLogin.route) {
-            OrcidLoginScreen(
-                loginUrl = "${apiBaseUrl}auth/apikey",
+        composable(Screen.BrowserLogin.route) {
+            BrowserLoginScreen(
+                viewModel = koinViewModel(),
                 onBack = navigateBack,
-                onKeyFound = { key ->
-                    scope.launch {
-                        prefs.deactivateAccount()
-                        prefs.saveApiKey(key)
-                        apiClient.setApiKey(key)
-                        repository.invalidateAll()
-                        PersistentProjectCache.clear(platformCtx)
-                    }
-                    showToast(platformCtx, "API key saved")
+                onSignedIn = {
+                    apiClient.setApiKey("")
+                    repository.invalidateAll()
+                    showToast(platformCtx, "Signed in")
                     navController.popBackStack()
                 }
             )
@@ -666,7 +692,7 @@ fun NavGraph(
                 viewModel = accountViewModel,
                 onBack = navigateBack,
                 onHome = navigateHome,
-                onNavigateToOrcidLogin = { navController.navigate(Screen.OrcidLogin.route) },
+                onNavigateToBrowserLogin = { navController.navigate(Screen.BrowserLogin.route) },
                 onAccountCredentialsChanging = {
                     repository.invalidateAll()
                     scope.launch { PersistentProjectCache.clear(platformCtx) }
