@@ -235,7 +235,8 @@ class ResourceCollectionsTest {
         val epoch = repository.captureCacheEpoch()
         val before = repository.collectionRevision.value
         repository.cacheResource("sample", Sample("sample", sampleName = "Renamed"), epoch)
-        assertTrue(repository.collectionRevision.value > before)
+        assertTrue(repository.collectionRevision.value.samples > before.samples)
+        assertEquals(before.datasets, repository.collectionRevision.value.datasets)
         assertTrue(repository.isCacheEpochCurrent(epoch))
         repository.invalidateAll()
         val afterLogout = repository.collectionRevision.value

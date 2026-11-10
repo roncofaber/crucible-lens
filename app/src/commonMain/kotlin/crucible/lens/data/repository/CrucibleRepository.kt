@@ -3,6 +3,10 @@ package crucible.lens.data.repository
 import crucible.lens.data.api.ApiClient
 import crucible.lens.data.api.ApiResult
 import crucible.lens.data.api.DatasetCollectionQuery
+import crucible.lens.data.api.CollectionFacet
+import crucible.lens.data.api.CollectionSpec
+import crucible.lens.data.api.FacetQuery
+import crucible.lens.data.api.ResourceKind
 import crucible.lens.data.cache.CachedProjectContent
 import crucible.lens.data.cache.CacheEpoch
 import crucible.lens.data.cache.ObservableCache
@@ -19,6 +23,7 @@ import crucible.lens.data.model.DeletionRequestRead
 import crucible.lens.data.model.DeletionRequestScope
 import crucible.lens.data.model.DeletionReviewDecision
 import crucible.lens.data.model.FacetBucket
+import crucible.lens.data.model.FacetResponse
 import crucible.lens.data.model.GraphDirection
 import crucible.lens.data.model.Instrument
 import crucible.lens.data.model.InstrumentAffiliation
@@ -109,7 +114,7 @@ class CrucibleRepository(
     private val cacheEpoch = CacheEpoch()
     private val _collectionEpoch = MutableStateFlow(0L)
     val collectionEpoch: Flow<Long> = _collectionEpoch
-    private val _collectionRevision = MutableStateFlow(0L)
+    private val _collectionRevision = MutableStateFlow(CollectionRevision())
     val collectionRevision = _collectionRevision.asStateFlow()
     private val activeCacheScope = MutableStateFlow<RepositoryCacheScope?>(null)
 
@@ -196,14 +201,25 @@ class CrucibleRepository(
     fun cacheResource(uuid: String, resource: CrucibleResource, epoch: Long = cacheEpoch.capture()) {
         if (!cacheEpoch.isCurrent(epoch)) return
         resourceObservableCache.put(uuid, preserveResourceDetailFields(resourceObservableCache.peek(uuid), resource))
-        _collectionRevision.update { it + 1 }
+        invalidateCollections(resourceKind(uuid), epoch)
     }
 
     /** Evicts a single resource, forcing the next fetch to hit the network. */
-    fun invalidateResource(uuid: String) {
+    fun invalidateResource(uuid: String, epoch: Long = cacheEpoch.capture()) {
+        if (!cacheEpoch.isCurrent(epoch)) return
+        invalidateCollections(resourceKind(uuid), epoch)
         resourceObservableCache.invalidate(uuid)
         resourceGraphObservableCache.invalidate(uuid)
-        _collectionRevision.update { it + 1 }
+    }
+
+    private fun resourceKind(uuid: String): ResourceKind? = when (getCachedResource(uuid)) {
+        is Sample -> ResourceKind.Sample
+        is Dataset -> ResourceKind.Dataset
+        null -> null
+    }
+
+    fun invalidateCollections(kind: ResourceKind? = null, epoch: Long = cacheEpoch.capture()) {
+        if (cacheEpoch.isCurrent(epoch)) _collectionRevision.update { it.changed(kind) }
     }
 
     suspend fun fetchResourceGraph(
@@ -262,6 +278,7 @@ class CrucibleRepository(
                     (current.filterNot { it.principalId == result.data.principalId } + result.data)
                         .sortedWith(accessGrantComparator)
                 )
+                invalidateCollections(resourceKind(resourceMfid), epoch)
                 instrumentObservableCache.peek(resourceMfid)?.let { inst ->
                     val currentMembers = inst.members.orEmpty()
                     instrumentObservableCache.put(
@@ -285,6 +302,7 @@ class CrucibleRepository(
             if (result is ApiResult.Success && result.data && cacheEpoch.isCurrent(epoch)) {
                 val current = resourceAccessObservableCache.peek(resourceMfid).orEmpty()
                 resourceAccessObservableCache.put(resourceMfid, current.filterNot { it.principalId == grant.principalId })
+                invalidateCollections(resourceKind(resourceMfid), epoch)
                 instrumentObservableCache.peek(resourceMfid)?.let { inst ->
                     val currentMembers = inst.members.orEmpty()
                     instrumentObservableCache.put(
@@ -337,7 +355,7 @@ class CrucibleRepository(
             null -> null
         }
         if (updated != null) resourceObservableCache.put(resourceMfid, updated)
-        _collectionRevision.update { it + 1 }
+        invalidateCollections(resourceKind(resourceMfid))
     }
 
     /** Age of the cached entry in milliseconds, or null if absent/expired. */
@@ -974,7 +992,6 @@ class CrucibleRepository(
         persistedProjectData.update { data ->
             data.filterValues { it.projectMfid != projectId && it.projectSlug != projectId }
         }
-        _collectionRevision.update { it + 1 }
     }
 
     private val instrumentDatasetsObservableCache = ObservableCache<String, InstrumentDatasetPage>(
@@ -1013,9 +1030,9 @@ class CrucibleRepository(
     fun getCachedInstrumentDatasets(instrumentMfid: String): InstrumentDatasetPage? =
         instrumentDatasetsObservableCache.get(instrumentMfid)
 
-    fun invalidateInstrumentDatasets(instrumentMfid: String) {
+    fun invalidateInstrumentDatasets(instrumentMfid: String, epoch: Long = cacheEpoch.capture()) {
+        if (!cacheEpoch.isCurrent(epoch)) return
         instrumentDatasetsObservableCache.invalidate(instrumentMfid)
-        _collectionRevision.update { it + 1 }
     }
 
     suspend fun fetchFilteredInstrumentDatasetsPage(
@@ -1050,10 +1067,30 @@ class CrucibleRepository(
         return if (isCacheEpochCurrent(epoch)) result else ApiResult.Error(409, "Account changed")
     }
 
-    suspend fun fetchCollectionFacets(spec: crucible.lens.data.api.CollectionSpec, field: crucible.lens.data.api.CollectionFacet, cursor: String? = null, excludeSelection: Boolean = false): ApiResult<crucible.lens.data.model.FacetResponse> {
+    private data class FacetPageKey(val query: FacetQuery, val cursor: String?, val epoch: Long, val revision: Long)
+    private val facetPages = ObservableCache<FacetPageKey, FacetResponse>(ttlMillis = 30_000, maxSize = 100)
+    private val facetRequests = SingleFlight<FacetPageKey, ApiResult<FacetResponse>>()
+
+    suspend fun fetchCollectionFacets(
+        spec: CollectionSpec,
+        field: CollectionFacet,
+        cursor: String? = null,
+        excludeSelection: Boolean = false,
+        forceRefresh: Boolean = false
+    ): ApiResult<FacetResponse> {
         val epoch = captureCacheEpoch()
-        val result = api.getCollectionFacets(spec, field, cursor, excludeSelection, byCount = excludeSelection)
-        return if (isCacheEpochCurrent(epoch)) result else ApiResult.Error(409, "Account changed")
+        val query = FacetQuery.from(spec, field, excludeSelection)
+        val revision = collectionRevision.value.forKind(spec.kind)
+        val key = FacetPageKey(query, cursor, epoch, revision)
+        if (!forceRefresh) facetPages.get(key)?.let { return ApiResult.Success(it) }
+        return facetRequests.run(key) {
+            val result = api.getCollectionFacets(query.spec, field, cursor, byCount = query.byCount)
+            if (!isCacheEpochCurrent(epoch) || collectionRevision.value.forKind(spec.kind) != revision) {
+                ApiResult.Error(409, "Collection changed")
+            } else result.also {
+                if (it is ApiResult.Success) facetPages.put(key, it.data)
+            }
+        }
     }
 
     fun offlineCollection(spec: crucible.lens.data.api.CollectionSpec): List<CrucibleResource>? {
@@ -1272,8 +1309,9 @@ class CrucibleRepository(
         persistedProjectData.value = emptyMap()
         pendingJoinRequestCountObservableCache.invalidateAll()
         datasetFilesObservableCache.invalidateAll()
+        facetPages.invalidateAll()
         _collectionEpoch.value = cacheEpoch.capture()
-        _collectionRevision.update { it + 1 }
+        _collectionRevision.update { it.changed().copy(epoch = cacheEpoch.capture()) }
     }
 }
 

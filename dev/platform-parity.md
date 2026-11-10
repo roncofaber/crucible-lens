@@ -207,3 +207,5 @@ android.suppressUnsupportedCompileSdk=36
 ## Collection browsing
 
 Android and iOS share server ordering, cursor pagination, facet grouping, modification-time filters, and collection-aware sibling navigation. Only synchronized assigned project resources are persisted; grouped browser pages and navigation sequences remain in memory and are cleared on account/server/privilege changes.
+
+Collection refresh and retry state, normalized facet caching, and lifecycle-aware suggestion loading are shared. Project/instrument filters, sort/group choices, filter drafts, and sheet visibility use Compose `rememberSaveable`; destination ViewModels retain loaded pages and expansion during push-and-pop navigation. Closed or inactive filter sheets cancel suggestion loads, and hidden browsers defer mutation-driven reloads until active. Account changes clear retained browser and suggestion content on both platforms. Host tests cover the extracted state transitions and repository requests; iOS Kotlin compilation does not replace navigation and background/foreground checks on an iOS device or simulator.

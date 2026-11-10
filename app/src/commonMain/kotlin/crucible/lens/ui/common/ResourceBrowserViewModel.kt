@@ -8,32 +8,9 @@ import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.data.repository.ResourceSequence
 import crucible.lens.data.repository.ResourceSequences
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-
-data class CollectionPageState(
-    val page: ResourcePage = ResourcePage(emptyList()),
-    val loading: Boolean = false,
-    val error: String? = null
-)
-
-data class ResourceBrowserState(
-    val spec: CollectionSpec? = null,
-    val facet: CollectionFacet? = null,
-    val flat: CollectionPageState = CollectionPageState(),
-    val groups: List<FacetBucket> = emptyList(),
-    val groupPages: Map<String, CollectionPageState> = emptyMap(),
-    val expanded: Set<String> = emptySet(),
-    val nextFacetCursor: String? = null,
-    val loading: Boolean = true,
-    val error: String? = null,
-    val offline: Boolean = false
-)
-
-fun FacetBucket.collectionKey(): String = value?.let { "value:$it" } ?: "missing"
 
 class ResourceBrowserViewModel(
     private val repository: CrucibleRepository,
@@ -43,30 +20,55 @@ class ResourceBrowserViewModel(
     val state = _state.asStateFlow()
     private var generation = 0L
     private val jobs = mutableListOf<Job>()
+    private var revision = repository.collectionRevision.value
 
     init {
         viewModelScope.launch {
-            repository.collectionRevision.drop(1).collect {
-                val previous = _state.value
-                jobs.forEach { it.cancel() }
-                generation++
-                _state.value = ResourceBrowserState(loading = false)
-                previous.spec?.let { load(it, previous.facet, force = true) }
-            }
+            combine(_state.subscriptionCount, repository.collectionRevision) { count, changed -> count to changed }
+                .collectLatest { (count, changed) ->
+                    if (changed.affects(revision, _state.value.spec?.kind)) {
+                        cancelLoads()
+                        _state.update { it.invalidate(revision, changed) }
+                    }
+                    revision = changed
+                    if (count > 0 && _state.value.needsRefresh && _state.value.spec != null) {
+                        delay(200)
+                        if (_state.value.needsRefresh) refresh()
+                    }
+                }
         }
     }
 
-    fun load(spec: CollectionSpec, facet: CollectionFacet?, force: Boolean = false) {
-        val effectiveFacet = facet.takeIf { spec.supportsFacets }
-        if (!force && _state.value.spec == spec && _state.value.facet == effectiveFacet) return
+    private fun cancelLoads() {
         jobs.forEach { it.cancel() }
         jobs.clear()
         generation++
+    }
+
+    private fun launchLoad(block: suspend () -> Unit) {
+        jobs.removeAll { it.isCompleted }
+        jobs += viewModelScope.launch { block() }
+    }
+
+    fun load(spec: CollectionSpec, facet: CollectionFacet?) {
+        val effectiveFacet = facet.takeIf { spec.supportsFacets }
+        if (_state.value.spec == spec && _state.value.facet == effectiveFacet && revision.epoch == repository.collectionRevision.value.epoch) return
+        cancelLoads()
+        revision = repository.collectionRevision.value
         _state.value = ResourceBrowserState(spec = spec, facet = effectiveFacet)
         if (effectiveFacet == null) loadPage() else loadGroups()
     }
 
-    fun refresh() { _state.value.spec?.let { load(it, _state.value.facet, force = true) } }
+    fun refresh() {
+        if (_state.value.spec == null) return
+        cancelLoads()
+        if (revision.epoch != repository.collectionRevision.value.epoch) {
+            _state.update { ResourceBrowserState(spec = it.spec, facet = it.facet) }
+        }
+        revision = repository.collectionRevision.value
+        _state.update { it.cancelLoads().copy(needsRefresh = false) }
+        if (_state.value.facet == null) loadPage(refresh = true) else loadGroups(refresh = true)
+    }
 
     fun toggle(bucket: FacetBucket) {
         val key = bucket.collectionKey()
@@ -75,73 +77,96 @@ class ResourceBrowserViewModel(
         if (opening && key !in _state.value.groupPages) loadPage(bucket)
     }
 
-    fun loadPage(bucket: FacetBucket? = null, more: Boolean = false) {
+    fun retryPage(bucket: FacetBucket?) {
+        val current = bucket?.let { _state.value.groupPages[it.collectionKey()] } ?: _state.value.flat
+        loadPage(bucket, more = current.failedOperation == PageLoad.Append, refresh = current.failedOperation == PageLoad.Refresh)
+    }
+
+    fun retryGroups() {
+        val current = _state.value.directory
+        loadGroups(more = current.failedOperation == PageLoad.Append, refresh = current.failedOperation == PageLoad.Refresh)
+    }
+
+    fun loadPage(bucket: FacetBucket? = null, more: Boolean = false, refresh: Boolean = false) {
         val initial = _state.value
         val spec = initial.spec ?: return
         val key = bucket?.collectionKey()
-        val current = if (key == null) initial.flat else initial.groupPages[key] ?: CollectionPageState()
-        if (current.loading) return
-        val cursor = current.page.nextCursor.takeIf { more }
-        if (more && cursor == null) return
+        val current = if (key == null) initial.flat else initial.groupPages[key] ?: CursorPageState()
+        if (current.loading || (more && current.nextCursor == null)) return
+        val cursor = current.nextCursor.takeIf { more }
         val query = if (bucket == null) spec else spec.inBucket(initial.facet ?: return, bucket.value)
         val version = generation
         val epoch = repository.captureCacheEpoch()
+        val requestedRevision = repository.collectionRevision.value.forKind(spec.kind)
+        fun isCurrent() = version == generation && repository.isCacheEpochCurrent(epoch) &&
+            requestedRevision == repository.collectionRevision.value.forKind(spec.kind)
         fun update(page: CollectionPageState) {
-            if (version != generation || !repository.isCacheEpochCurrent(epoch)) return
-            _state.update {
-                if (key == null) it.copy(flat = page, loading = false)
-                else it.copy(groupPages = it.groupPages + (key to page))
-            }
+            if (!isCurrent()) return
+            _state.update { if (key == null) it.copy(flat = page) else it.copy(groupPages = it.groupPages + (key to page)) }
         }
-        update(current.copy(loading = true, error = null))
-        jobs += viewModelScope.launch {
-            val result = if (initial.offline) {
+        val pending = current.begin(more)
+        update(pending)
+        launchLoad {
+            val result = if (initial.offline && !refresh) {
                 repository.offlineCollection(query)?.let { ApiResult.Success(offlineCollectionPage(it, query)) }
                     ?: ApiResult.Error(0, "Offline snapshot unavailable")
             } else repository.fetchCollectionPage(query, cursor)
+            if (!isCurrent()) return@launchLoad
             when (result) {
                 is ApiResult.Success -> {
-                    if (cursor != null && result.data.nextCursor == cursor) {
-                        update(current.copy(error = "The server repeated a page. Refresh to continue."))
-                    } else update(CollectionPageState(if (more) appendResourcePage(current.page, result.data) else result.data))
+                    update(pending.complete(result.data.items, result.data.nextCursor) { it.uniqueId })
+                    if (key == null && refresh) _state.update { it.copy(offline = false) }
                 }
                 is ApiResult.Error -> {
-                    val fallback = if (bucket == null && (result.code <= 0 || result.code >= 500)) repository.offlineCollection(query) else null
-                    if (fallback != null && version == generation && repository.isCacheEpochCurrent(epoch)) {
-                        _state.update { it.copy(offline = true) }
-                        update(CollectionPageState(offlineCollectionPage(fallback, query)))
-                    } else update(current.copy(error = "Could not load resources (${result.code}). Try again."))
+                    val fallback = if (bucket == null && pending.canUseOfflineSnapshot && (result.code <= 0 || result.code >= 500)) repository.offlineCollection(query) else null
+                    if (fallback != null) _state.update { it.offlineSnapshot(offlineCollectionPage(fallback, spec).items) }
+                    else update(pending.fail("Could not load resources (${result.code}). Try again."))
                 }
             }
         }
     }
 
-    fun loadGroups(more: Boolean = false) {
+    fun loadGroups(more: Boolean = false, refresh: Boolean = false) {
         val initial = _state.value
         val spec = initial.spec ?: return
         val field = initial.facet ?: return
-        val cursor = initial.nextFacetCursor.takeIf { more }
-        if (more && (cursor == null || initial.loading)) return
+        val current = initial.directory
+        if (current.loading || (more && current.nextCursor == null)) return
         val version = generation
         val epoch = repository.captureCacheEpoch()
-        _state.update { it.copy(loading = true, error = null) }
-        jobs += viewModelScope.launch {
-            val result = repository.fetchCollectionFacets(spec, field, cursor)
-            if (version != generation || !repository.isCacheEpochCurrent(epoch)) return@launch
-            when (result) {
-                is ApiResult.Success -> _state.update {
-                    if (cursor != null && result.data.nextCursor == cursor) it.copy(loading = false, error = "The server repeated a page. Refresh to continue.")
-                    else it.copy(
-                        groups = ((if (more) it.groups else emptyList()) + result.data.buckets).distinctBy { bucket -> bucket.value },
-                        nextFacetCursor = result.data.nextCursor, loading = false
-                    )
-                }
-                is ApiResult.Error -> {
-                    val fallback = if (result.code <= 0 || result.code >= 500) repository.offlineCollection(spec) else null
-                    _state.update {
-                        if (fallback == null) it.copy(loading = false, error = "Could not load groups (${result.code}). Try again.")
-                        else it.copy(loading = false, offline = true, groups = offlineFacetBuckets(offlineCollectionPage(fallback, spec).items, field), nextFacetCursor = null)
+        val requestedRevision = repository.collectionRevision.value.forKind(spec.kind)
+        val pending = current.begin(more)
+        _state.update { it.copy(directory = pending) }
+        launchLoad {
+            var cursor = current.nextCursor.takeIf { more }
+            val rows = mutableListOf<FacetBucket>()
+            val seen = mutableSetOf<String>()
+            var failure: ApiResult.Error? = null
+            do {
+                val result = repository.fetchCollectionFacets(spec, field, cursor, forceRefresh = refresh)
+                when (result) {
+                    is ApiResult.Success -> {
+                        rows += result.data.buckets
+                        val next = result.data.nextCursor
+                        if (next != null && (next == cursor || !seen.add(next))) failure = ApiResult.Error(0, "Repeated cursor")
+                        cursor = next
                     }
+                    is ApiResult.Error -> failure = result
+                }
+            } while (failure == null && refresh && cursor != null && rows.size < current.items.size)
+            if (version != generation || !repository.isCacheEpochCurrent(epoch) ||
+                requestedRevision != repository.collectionRevision.value.forKind(spec.kind)) return@launchLoad
+            val error = failure
+            if (error != null) {
+                val fallback = if (pending.canUseOfflineSnapshot && (error.code <= 0 || error.code >= 500)) repository.offlineCollection(spec) else null
+                _state.update {
+                    if (fallback != null) it.offlineSnapshot(offlineCollectionPage(fallback, spec).items)
+                    else it.copy(directory = pending.fail("Could not load groups (${error.code}). Try again."))
+                }
+            } else {
+                _state.update { it.groupsLoaded(pending.complete(rows, cursor) { bucket -> bucket.value }, refresh) }
+                if (refresh) {
+                    _state.value.groups.filter { it.collectionKey() in _state.value.expanded }.forEach { loadPage(it, refresh = true) }
                 }
             }
         }
@@ -151,7 +176,7 @@ class ResourceBrowserViewModel(
         val state = _state.value
         val spec = state.spec ?: return null
         val query = bucket?.let { spec.inBucket(state.facet ?: return null, it.value) } ?: spec
-        val page = bucket?.let { state.groupPages[it.collectionKey()]?.page } ?: state.flat.page
+        val page = (bucket?.let { state.groupPages[it.collectionKey()] } ?: state.flat).page
         val visible = if (search.isBlank()) page else ResourcePage(page.items.filter { it.name.contains(search, true) || it.uniqueId.contains(search, true) })
         return sequences.start(ResourceSequence(query, visible, offline = state.offline, fixedResults = search.isNotBlank()))
     }

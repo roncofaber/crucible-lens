@@ -75,7 +75,11 @@ import crucible.lens.ui.common.CollapsingAppTopBar
 import crucible.lens.ui.common.ContentFastCrossfadeSpec
 import crucible.lens.ui.common.CopyIdMenuItem
 import crucible.lens.ui.common.ErrorCard
-import crucible.lens.ui.common.FilterSheet
+import crucible.lens.ui.common.CollectionFilterSheet
+import crucible.lens.ui.common.SearchFiltersSaver
+import crucible.lens.ui.common.SortStateSaver
+import crucible.lens.ui.common.enumStateSaver
+import crucible.lens.ui.common.actions
 import crucible.lens.ui.common.IdText
 import crucible.lens.ui.common.GroupByOption
 import crucible.lens.ui.common.NotificationDot
@@ -185,14 +189,13 @@ fun ProjectDetailScreen(
     val sampleState by sampleBrowser.state.collectAsStateWithLifecycle()
     val datasetState by datasetBrowser.state.collectAsStateWithLifecycle()
     val facets: FacetSuggestionsViewModel = koinViewModel(key = "project-facets:$projectReference")
-    val facetState by facets.state.collectAsStateWithLifecycle()
     val pagerState = rememberPagerState(pageCount = { 2 })
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var activeFilters by remember { mutableStateOf(SearchFilters()) }
-    var showFilterSheet by remember { mutableStateOf(false) }
-    var sampleGroupBy by remember { mutableStateOf(SampleGroupBy.TYPE) }
-    var datasetGroupBy by remember { mutableStateOf(DatasetGroupBy.MEASUREMENT) }
-    var sortState by remember { mutableStateOf(SortState(crucible.lens.data.util.SortField.DATE, ascending = false)) }
+    var activeFilters by rememberSaveable(stateSaver = SearchFiltersSaver) { mutableStateOf(SearchFilters()) }
+    var showFilterSheet by rememberSaveable { mutableStateOf(false) }
+    var sampleGroupBy by rememberSaveable(stateSaver = enumStateSaver<SampleGroupBy>()) { mutableStateOf(SampleGroupBy.TYPE) }
+    var datasetGroupBy by rememberSaveable(stateSaver = enumStateSaver<DatasetGroupBy>()) { mutableStateOf(DatasetGroupBy.MEASUREMENT) }
+    var sortState by rememberSaveable(stateSaver = SortStateSaver) { mutableStateOf(SortState(crucible.lens.data.util.SortField.DATE, ascending = false)) }
     val scope = rememberCoroutineScope()
 
     fun refreshProjectDetail() {
@@ -227,11 +230,11 @@ fun ProjectDetailScreen(
     // because a stored name can outlive its enum entry across an app update, and an unguarded
     // valueOf would throw out of this effect rather than fall back.
     LaunchedEffect(Unit) {
-        sampleGroupBy = runCatching { SampleGroupBy.valueOf(prefs.sampleGroupBy.first()) }
-            .getOrDefault(SampleGroupBy.TYPE).let { if (it == SampleGroupBy.DATE) SampleGroupBy.TYPE else it }
-        datasetGroupBy = runCatching { DatasetGroupBy.valueOf(prefs.datasetGroupBy.first()) }
-            .getOrDefault(DatasetGroupBy.MEASUREMENT).let { if (it == DatasetGroupBy.DATE) DatasetGroupBy.MEASUREMENT else it }
         if (!initialTabLoaded) {
+            sampleGroupBy = runCatching { SampleGroupBy.valueOf(prefs.sampleGroupBy.first()) }
+                .getOrDefault(SampleGroupBy.TYPE).let { if (it == SampleGroupBy.DATE) SampleGroupBy.TYPE else it }
+            datasetGroupBy = runCatching { DatasetGroupBy.valueOf(prefs.datasetGroupBy.first()) }
+                .getOrDefault(DatasetGroupBy.MEASUREMENT).let { if (it == DatasetGroupBy.DATE) DatasetGroupBy.MEASUREMENT else it }
             initialTabLoaded = true
             val tab = prefs.defaultProjectTab.first()
             if (tab == AppPreferences.PROJECT_TAB_DATASETS) {
@@ -402,7 +405,7 @@ fun ProjectDetailScreen(
         }
     ) { padding ->
         PullToRefreshBox(
-            isRefreshing = sampleState.loading || datasetState.loading,
+            isRefreshing = sampleState.isRefreshing || datasetState.isRefreshing,
             onRefresh = { refreshProjectDetail() },
             modifier = Modifier
                 .fillMaxSize()
@@ -460,7 +463,7 @@ fun ProjectDetailScreen(
                             sortFields = listOf(crucible.lens.data.util.SortField.NAME, crucible.lens.data.util.SortField.DATE, crucible.lens.data.util.SortField.ACTIVITY),
                             onSortStateChange = { sortState = it; showToast(ctx, "Sorted by ${it.field.label} ${if (it.ascending) "↑" else "↓"}") },
                             filterCount = activeFilters.activeCount,
-                            onFilterClick = { facets.load(queries); showFilterSheet = true },
+                            onFilterClick = { showFilterSheet = true },
                             containerColor = MaterialTheme.colorScheme.surface
                         )
                         PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
@@ -487,8 +490,8 @@ fun ProjectDetailScreen(
                             .fillMaxWidth()
                     ) { page ->
                         when (page) {
-                            0 -> ResourceBrowser(sampleState, sampleBrowser, graphExplorerUrl, onResourceClick, searchQuery)
-                            1 -> ResourceBrowser(datasetState, datasetBrowser, graphExplorerUrl, onResourceClick, searchQuery)
+                            0 -> ResourceBrowser(sampleState, sampleBrowser.actions(onResourceClick, searchQuery), graphExplorerUrl, searchQuery)
+                            1 -> ResourceBrowser(datasetState, datasetBrowser.actions(onResourceClick, searchQuery), graphExplorerUrl, searchQuery)
                         }
                     }
                 }
@@ -497,15 +500,10 @@ fun ProjectDetailScreen(
     }
 
     if (showFilterSheet) {
-        FilterSheet(
+        CollectionFilterSheet(
             filters = activeFilters,
-            suggestions = facetState.suggestions,
-            suggestionsError = facetState.error,
-            suggestionsLoading = facetState.loading,
-            hasMoreSuggestions = facetState.hasMore,
-            onMoreSuggestions = facets::loadMore,
-            onRetrySuggestions = facets::retry,
-            onFiltersChanged = { facets.load(specs(it)) },
+            viewModel = facets,
+            specs = { specs(it) },
             hideProjectFilter = true,
             onApply = { activeFilters = it },
             onDismiss = { showFilterSheet = false }

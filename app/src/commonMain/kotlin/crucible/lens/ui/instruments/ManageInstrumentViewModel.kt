@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
 import crucible.lens.data.api.ApiResult
+import crucible.lens.data.api.ResourceKind
 import crucible.lens.data.model.AccessGrant
 import crucible.lens.data.model.AccessPrincipalKind
 import crucible.lens.data.model.AccessPrincipalType
@@ -215,6 +216,7 @@ class ManageInstrumentViewModel(
             return
         }
         _editState.value = InstrumentEditState.Saving(draft)
+        val writeEpoch = repository.captureCacheEpoch()
         viewModelScope.launch {
             try {
                 val result = apiClient.service.updateInstrument(
@@ -241,6 +243,7 @@ class ManageInstrumentViewModel(
                         )
                         repository.invalidateInstruments()
                         repository.cacheInstrumentDetail(updated)
+                        repository.invalidateCollections(ResourceKind.Dataset, writeEpoch)
                         setLoaded(updated)
                         _editState.value = InstrumentEditState.Idle
                     }
@@ -286,6 +289,7 @@ class ManageInstrumentViewModel(
             return
         }
         _renameState.value = ResourceRenameState.Saving(newSlug)
+        val writeEpoch = repository.captureCacheEpoch()
         viewModelScope.launch {
             try {
                 when (val result = apiClient.service.updateInstrument(instrumentId, InstrumentUpdateRequest(instrumentId = newSlug))) {
@@ -298,6 +302,7 @@ class ManageInstrumentViewModel(
                         )
                         repository.invalidateInstruments()
                         repository.cacheInstrumentDetail(updated)
+                        repository.invalidateCollections(ResourceKind.Dataset, writeEpoch)
                         setLoaded(updated)
                         _renameState.value = ResourceRenameState.Success(result.data.instrumentId ?: newSlug)
                     }

@@ -204,8 +204,11 @@ class CrucibleRepositoryNetworkTest {
             )
         )
         repository.fetchResourceAccess("sample-a")
+        val beforePublish = repository.collectionRevision.value
 
         assertIs<ApiResult.Success<*>>(repository.setResourcePublic("sample-a", true))
+        assertEquals(beforePublish.samples + 1, repository.collectionRevision.value.samples)
+        assertEquals(beforePublish.datasets, repository.collectionRevision.value.datasets)
         val published = assertIs<Sample>(repository.getCachedResource("sample-a"))
         assertEquals(true, published.isPublic)
         assertEquals("dataset-a", published.links?.single()?.uniqueId)
@@ -215,6 +218,8 @@ class CrucibleRepositoryNetworkTest {
         )
 
         assertIs<ApiResult.Success<*>>(repository.setResourcePublic("sample-a", false))
+        assertEquals(beforePublish.samples + 2, repository.collectionRevision.value.samples)
+        assertEquals(beforePublish.datasets, repository.collectionRevision.value.datasets)
         val unpublished = assertIs<Sample>(repository.getCachedResource("sample-a"))
         assertEquals(false, unpublished.isPublic)
         assertEquals("dataset-a", unpublished.links?.single()?.uniqueId)
@@ -325,9 +330,12 @@ class CrucibleRepositoryNetworkTest {
         assertIs<ApiResult.Success<*>>(rejectResult)
         assertEquals("rejected", (repository.getCachedResource(sampleMfid) as? Sample)?.deletionRequest?.status)
 
+        val beforeApproval = repository.collectionRevision.value
         val approveResult = repository.reviewDeletionRequest(10, DeletionReviewDecision.Approved, "Reviewed")
         assertIs<ApiResult.Success<*>>(approveResult)
         assertNull(repository.getCachedResource(sampleMfid))
+        assertEquals(beforeApproval.samples + 1, repository.collectionRevision.value.samples)
+        assertEquals(beforeApproval.datasets, repository.collectionRevision.value.datasets)
     }
 
     private fun repositoryWith(engine: MockEngine): CrucibleRepository {

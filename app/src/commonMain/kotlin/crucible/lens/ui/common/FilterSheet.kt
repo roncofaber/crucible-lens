@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -29,6 +30,7 @@ import crucible.lens.data.util.toUtcQueryTimestamp
 import crucible.lens.data.util.userDisplayName
 import org.koin.compose.koinInject
 
+@kotlinx.serialization.Serializable
 data class SearchFilters(
     val projectId: String = "",
     val ownerId: String = "",
@@ -141,7 +143,7 @@ fun FilterSheet(
     onApply: (SearchFilters) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var local by remember(filters) { mutableStateOf(filters) }
+    var local by rememberSaveable(filters, stateSaver = SearchFiltersSaver) { mutableStateOf(filters) }
     LaunchedEffect(local) {
         onFiltersChanged(local)
     }

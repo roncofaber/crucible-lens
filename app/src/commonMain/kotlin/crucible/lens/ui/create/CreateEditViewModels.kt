@@ -119,7 +119,7 @@ class CreateDatasetViewModel(
                 repository.cacheResource(newUuid, newDataset, writeEpoch)
                 newDataset.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
                 (newDataset.resolvedInstrumentReference ?: request.instrumentMfid ?: request.instrumentId)
-                    ?.let(repository::invalidateInstrumentDatasets)
+                    ?.let { repository.invalidateInstrumentDatasets(it, writeEpoch) }
 
                 val fileFailures = mutableListOf<DatasetFileUploadResult.Failure>()
                 files.forEach { file ->
@@ -357,6 +357,7 @@ class EditResourceViewModel(
                 when (val resp = apiClient.service.updateSample(uuid, request)) {
                     is ApiResult.Success -> {
                         var sample = resp.data
+                        repository.cacheResource(uuid, sample, writeEpoch)
                         sample.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
                         if (metadataWrite != null) {
                             val metaResp = when (metadataWrite) {
@@ -364,15 +365,16 @@ class EditResourceViewModel(
                                 is MetadataWrite.Replace -> apiClient.service.postResourceMetadata(uuid, metadataWrite.full, overwrite = true)
                             }
                             when (metaResp) {
-                                is ApiResult.Success -> sample = sample.copy(scientificMetadata = metaResp.data)
-                                is ApiResult.Error -> {
+                                is ApiResult.Success -> {
+                                    sample = sample.copy(scientificMetadata = metaResp.data)
                                     repository.cacheResource(uuid, sample, writeEpoch)
+                                }
+                                is ApiResult.Error -> {
                                     _saveState.value = SaveState.Error("Saved, but metadata failed to save (${metaResp.code})")
                                     return@launch
                                 }
                             }
                         }
-                        repository.cacheResource(uuid, sample, writeEpoch)
                         _saveState.value = SaveState.Success(uuid)
                     }
                     is ApiResult.Error -> _saveState.value = SaveState.Error("Save failed (${resp.code})")
@@ -400,8 +402,9 @@ class EditResourceViewModel(
                 when (val resp = apiClient.service.updateDataset(uuid, request)) {
                     is ApiResult.Success -> {
                         var dataset = resp.data
+                        repository.cacheResource(uuid, dataset, writeEpoch)
                         dataset.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
-                        dataset.resolvedInstrumentReference?.let(repository::invalidateInstrumentDatasets)
+                        dataset.resolvedInstrumentReference?.let { repository.invalidateInstrumentDatasets(it, writeEpoch) }
                         if (newInstrumentMfid != null) {
                             when (val assignment = apiClient.service.assignDatasetInstrument(uuid, newInstrumentMfid)) {
                                 is ApiResult.Success -> {
@@ -411,12 +414,12 @@ class EditResourceViewModel(
                                         instrumentId = instrument.instrumentId,
                                         instrumentName = instrument.instrumentName
                                     )
-                                    previousInstrumentMfid?.let(repository::invalidateInstrumentDatasets)
-                                    repository.invalidateInstrumentDatasets(newInstrumentMfid)
+                                    repository.cacheResource(uuid, dataset, writeEpoch)
+                                    previousInstrumentMfid?.let { repository.invalidateInstrumentDatasets(it, writeEpoch) }
+                                    repository.invalidateInstrumentDatasets(newInstrumentMfid, writeEpoch)
                                     dataset.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
                                 }
                                 is ApiResult.Error -> {
-                                    repository.cacheResource(uuid, dataset, writeEpoch)
                                     _saveState.value = SaveState.Error("Saved, but instrument reassignment failed (${assignment.code})")
                                     return@launch
                                 }
@@ -428,15 +431,16 @@ class EditResourceViewModel(
                                 is MetadataWrite.Replace -> apiClient.service.postResourceMetadata(uuid, metadataWrite.full, overwrite = true)
                             }
                             when (metaResp) {
-                                is ApiResult.Success -> dataset = dataset.copy(scientificMetadata = metaResp.data)
-                                is ApiResult.Error -> {
+                                is ApiResult.Success -> {
+                                    dataset = dataset.copy(scientificMetadata = metaResp.data)
                                     repository.cacheResource(uuid, dataset, writeEpoch)
+                                }
+                                is ApiResult.Error -> {
                                     _saveState.value = SaveState.Error("Saved, but metadata failed to save (${metaResp.code})")
                                     return@launch
                                 }
                             }
                         }
-                        repository.cacheResource(uuid, dataset, writeEpoch)
                         _saveState.value = SaveState.Success(uuid)
                     }
                     is ApiResult.Error -> _saveState.value = SaveState.Error("Save failed (${resp.code})")
@@ -481,6 +485,7 @@ class EditResourceViewModel(
                             else -> null
                         }
                         if (moved != null) repository.cacheResource(uuid, moved, writeEpoch)
+                        else repository.invalidateResource(uuid, writeEpoch)
                         listOfNotNull(
                             result.data.previousProjectId,
                             result.data.previousProjectMfid,

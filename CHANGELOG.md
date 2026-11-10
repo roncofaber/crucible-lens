@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- Collection browsers retain filters, expanded groups, and loaded rows through navigation and refresh failures, while contextual suggestions refresh after edits and keep failed pages retryable
 - Create and edit forms retain fields across metadata and file selection and avoid duplicate records when retrying failed metadata saves
 - Account and management screens retain loaded content during partial refresh failures and reject stale responses or overlapping edits
 - API compatibility fixes cover pagination, join requests, identity links, owner/date filters, and connection diagnostics

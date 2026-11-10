@@ -241,7 +241,7 @@ Join-request collections use `scope=reviewable` for review queues and `scope=sub
 
 `SingleFlight` lets waiting callers elect a new request when the original caller is cancelled. Storage operations propagate coroutine cancellation, and `DataSyncManager` guards asynchronous restoration and retention results with the repository cache epoch.
 
-`CrucibleRepository` (`data/repository/CrucibleRepository.kt`) is the **single source of truth for all in-memory caching**. Every cacheable read goes through it, backed by one `ObservableCache<K, V>` per data type with a 10-minute freshness TTL and least-recently-read-or-written capacity eviction. Freshness-aware `get()` calls decide whether a network fetch is needed, while `peek()` and reactive `observe()` calls retain the last value until replacement, explicit invalidation, or capacity eviction. Repository APIs expose this as `observeX()`, `fetchX(forceRefresh)`, and `getCachedX()`.
+`CrucibleRepository` (`data/repository/CrucibleRepository.kt`) is the **single source of truth for all in-memory caching**. Every cacheable read goes through it, backed by one `ObservableCache<K, V>` per data type with a 10-minute freshness TTL, except the 30-second facet-page cache, and least-recently-read-or-written capacity eviction. Freshness-aware `get()` calls decide whether a network fetch is needed, while `peek()` and reactive `observe()` calls retain the last value until replacement, explicit invalidation, or capacity eviction. Repository APIs expose this as `observeX()`, `fetchX(forceRefresh)`, and `getCachedX()`.
 
 ```
 CrucibleRepository
@@ -264,6 +264,7 @@ CrucibleRepository
   ├── reviewableDeletionRequestsObservableCache ObservableCache<Unit, List<DeletionRequestRead>>
   ├── resourceAccessObservableCache             ObservableCache<resourceMfid, List<AccessGrant>>
   ├── datasetFilesObservableCache ObservableCache<datasetUuid, List<AssociatedFile>>
+  ├── facetPages                  ObservableCache<FacetPageKey, FacetResponse> - 30 seconds, 100 pages
   └── resourceGraphObservableCache ObservableCache<String, ResourceGraphResponse>
 
 PersistentProjectCache  (disk)  - server- and account-owned project summaries and selected project replicas
@@ -275,7 +276,11 @@ Instrument collections are cached independently by `InstrumentListKey(status, af
 
 Instrument detail requests include `include_members=true` so `instrument.members` is populated alongside `instrument.role` and `capabilities`. `ManageInstrumentViewModel` manages instrument members (`viewer`, `contributor`, `editor`, `admin`) directly from `instrument.members` via `/resources/{instrument_mfid}/access/{users|projects}/{principal}`, and repository ACL mutations synchronize `instrumentObservableCache` and invalidate `instrumentsObservableCache` when an instrument's grants change.
 
-`ResourceBrowserViewModel` owns project, instrument, and filtered-search collections. Flat views fetch 50 resources; grouped views fetch 50 facet buckets and no resources until a group expands. Each expanded group has its own resource cursor and retry state. `CollectionSpec` separates fixed scope from selectable filters and applies explicit `name`, `created`, or `updated` ordering. Project browsing uses `project_scope=all`; synchronization continues to use `assigned` and persists only that replica. Browser rows remain lightweight collection state and never overwrite authoritative detail caches. Resource mutations advance `collectionRevision` so browser pages and facet suggestions reload without invalidating the account. On a transient failure loading the first collection or its groups, project browsing can use its restored assigned snapshot with an offline label. Unsupported offline filters retain an error instead of silently broadening the result; a failed group expansion keeps its retry state without mixing snapshot counts into live groups.
+`ResourceBrowserViewModel` owns project, instrument, and filtered-search collections. Flat views fetch 50 resources; grouped views fetch 50 facet buckets and no resources until a group expands. `CursorPageState` distinguishes initial loading, refresh, and append, retaining successful rows and cursors on failure and retrying the failed operation. A group-directory refresh reloads enough facet pages to cover the previous directory, preserves surviving expanded groups, refreshes their resource pages, and discards closed or removed group pages. `CollectionSpec` separates fixed scope from selectable filters and applies explicit `name`, `created`, or `updated` ordering. Project browsing uses `project_scope=all`; synchronization continues to use `assigned` and persists only that replica. Browser rows remain lightweight collection state and never overwrite authoritative detail caches. Only a transient initial collection or group-directory failure can fall back to a restored assigned snapshot; the transition replaces online rows, counts, cursors, and expansion together. Refresh and append failures retain online content, while unsupported offline filters retain an error instead of broadening the result.
+
+`CollectionRevision` tracks independent sample and dataset revisions plus the account epoch. Resource writes, eviction after a mutation, visibility changes, and sharing changes invalidate the known resource kind; unknown kinds invalidate both. Project mutations explicitly invalidate both kinds, while instrument edits and renames invalidate datasets so facet labels stay current. `invalidateProjectData` and `invalidateInstrumentDatasets` only evict cached lists and do not emit another collection notification. Create/edit flows cache each successful structural, instrument-assignment, or metadata step, even when a later step fails. Mutation notifications and resource-list cache eviction use the captured account epoch. Browser observers coalesce revision changes for 200 ms and defer mutation-driven refreshes until their lifecycle-aware state flow has a subscriber; account changes clear retained content immediately, including while hidden.
+
+Facet pages use normalized `FacetQuery` keys containing the effective filters, resource kind, field, and count-versus-label ordering. Keys exclude resource ordering and irrelevant fields, remove the suggestion field's own selection, and preserve fixed scope. The repository adds the cursor, account epoch, and resource-kind revision to the cache key, coalesces concurrent requests with `SingleFlight`, and rejects late responses after mutations or account changes. Explicit group refresh bypasses cached responses. Facet pages remain in memory only.
 
 Resource ACL rows use a bounded ten-minute `ObservableCache` keyed by resource MFID. Successful grant, revoke, publish, and unpublish mutations update that cache from canonical server responses. Public-access mutations also update the authoritative resource-detail entry in place instead of invalidating it, so linked-resource and metadata sections remain visible while the detail screen observes the change. ACL cache entries are memory-only, account-scoped by the repository cache epoch, and cleared by `invalidateAll()`.
 
@@ -329,7 +334,7 @@ Supported sample, dataset, and instrument reads request `include_owner=true`; pr
 
 `LinkResourceViewModel` owns the Link Resource sheet's debounced name search, direct UUID resolution, and link mutation. Search failures remain distinct from valid empty results, partial search results retain a warning, and resolved targets remain available when link submission fails.
 
-`SearchViewModel` owns bounded name and scientific-metadata searches using `collectLatest`, independent category requests, and partial-failure reporting. Active filters switch to `FilteredResourceSearch`, which uses the same paginated resource browser as projects and instruments. `FacetSuggestionsViewModel` fetches one count-ordered page per applicable field and exposes Load more and retry. Exact wire values and null buckets are preserved. Registered instrument selections use MFIDs. Creation and modification bounds are sent as UTC instants. Keyword, data type, and unresolved legacy instrument-name filters have no facet equivalent, so they use flat browsing and do not show misleading facet counts.
+`SearchViewModel` owns bounded name and scientific-metadata searches using `collectLatest`, independent category requests, and partial-failure reporting. Active filters switch to `FilteredResourceSearch`, which uses the same paginated resource browser as projects and instruments. `CollectionFilterSheet` collects `FacetSuggestionsViewModel` only while the sheet is composed and its lifecycle is active. Draft edits debounce missing queries for 300 ms, retaining unchanged normalized field queries and their pages. Losing all subscribers cancels pending and active suggestion requests; reopening resumes missing initial pages and retains successful pages, continuation cursors, and field-specific failures for retry. Load more and retry operate independently per field. Exact wire values and null buckets are preserved. Registered instrument selections use MFIDs. Creation and modification bounds are sent as UTC instants. Keyword, data type, and unresolved legacy instrument-name filters have no facet equivalent, so datasets use flat browsing without misleading facet counts; supported sample suggestions remain available.
 
 `UserProfileViewModel` backs `UserProfileScreen`'s "Add to Project" flow. Username profile navigation resolves through the canonical exact `GET /users?username=` collection filter and rejects missing or non-unique results without calling a compatibility singleton route. The ViewModel holds the viewed user, the current user's cache-backed project list, `ProjectMembershipState`, and `AddToProjectState`. Membership checks run in parallel when the sheet opens, retain verified projects during partial failures, disable unknown projects, and retry only failed project IDs. Add-member failures remain visible and retryable, while success invalidates the shared member cache and updates the verified membership snapshot.
 
@@ -525,6 +530,8 @@ Build CI on tag only is deliberate. `.github/workflows/release.yml` fires on a `
 | `DatasetFileUploaderTest` | Signed multipart initiation, parallel parts, retry checkpoints, status pagination, completion, and post-upload failures |
 | `OAuthTest` | PKCE vector, discovery and callback validation, exchange/refresh forms, secure envelope, concurrent rotation, bounded 401 retry, cancellation, storage failure, logout, and server isolation |
 | `ResourceCollectionsTest` | Server ordering and cursor preservation, fixed facet scope, project MFID selection, null groups, anchored sibling continuation, mutation invalidation, account isolation, and offline filtering and time ordering |
+| `CollectionFacetsTest` | Normalized facet keys, cache reuse and refresh bypass, concurrent request coalescing, resource-kind mutation and sharing invalidation, and late-response rejection across revisions and accounts |
+| `CollectionStateTest` | Refresh/append failures and retries, atomic offline transitions, group refresh retention, lifecycle cancellation and invalidation transitions, incremental facet edits, and saved filter/sort/group controls |
 | `ThumbnailMutationStateTest` | Dataset- and operation-scoped thumbnail mutation progress and errors |
 | `DateTimeUtilsTest` | Offset and timezone-less filter timestamp normalization plus invalid-input preservation |
 | `ResourceSlugTest` | Shared project and instrument ID grammar plus project-only reserved values |
@@ -576,18 +583,10 @@ Do not add a test for a screen or ViewModel until a suitable harness exists. Add
 
 ## Common gotchas
 
-**Plain `remember` doesn't survive navigating away and back.** Navigation-Compose only composes the
-top of the back stack, so pushing a destination fully disposes the composable underneath it; on
-`popBackStack()` it recomposes from scratch and any plain `remember`ed value silently resets.
-Screen-level state that must survive a push-and-pop round trip needs `rememberSaveable` - scroll
-position is the exception, since `rememberLazyListState()` already saves itself. Two consequences:
+**Plain `remember` doesn't survive navigating away and back.** Navigation-Compose can dispose the composable underneath a pushed destination; on `popBackStack()` it recomposes and plain `remember` values reset. Screen controls that must survive a push-and-pop round trip use `rememberSaveable`; `rememberLazyListState()` already saves scroll position.
 
-- `ProjectDetailScreen`'s per-group expand state uses `rememberSaveable` + `stateMapSaver()`
-  (`ui/common/SaveableStateMap.kt`).
-- **Prefer a full nav destination over a bottom sheet for anything whose content itself opens another
-  destination.** `EditResourceScreen` is a real `Screen.EditResource` rather than a sheet for exactly
-  this reason: as a sheet it had to route out to `MetadataEditorScreen`, which disposed the parent's
-  sheet-visibility flags, so the sheet never reopened and the edit was silently discarded.
+- Project and instrument filters, ordering, grouping, filter-sheet visibility, and filter drafts use shared savers from `CollectionControlSavers.kt`. Filtered search also saves its resource kind and grouping. Persisted grouping preferences initialize controls only once, preserving restored choices. Browser pages and group expansion live in the destination's keyed ViewModel and survive push-and-pop, but are not persisted across process death.
+- **Prefer a full nav destination over a bottom sheet for anything whose content itself opens another destination.** `EditResourceScreen` is a real `Screen.EditResource` so navigation to `MetadataEditorScreen` restores the editor reliably.
 
 **`getPlatformContext()` is `@Composable`** - capture it at composable scope
 (`val ctx = getPlatformContext()`) before passing into lambdas. It cannot be called inside `onClick`,

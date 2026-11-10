@@ -378,6 +378,7 @@ class ManageProjectViewModel(
         val draft = currentEditDraft() ?: return
         if (_editState.value is ProjectEditState.Saving) return
         _editState.value = ProjectEditState.Saving(draft)
+        val writeEpoch = repository.captureCacheEpoch()
         viewModelScope.launch {
             try {
                 val loaded = _state.value as? ManageProjectState.Loaded
@@ -394,6 +395,7 @@ class ManageProjectViewModel(
                         // stale there for the rest of the TTL without this.
                         repository.invalidateProjects()
                         repository.invalidateProject(projectId)
+                        repository.invalidateCollections(epoch = writeEpoch)
                         val members = loaded?.members ?: emptyList()
                         val project = result.data.copy(capabilities = result.data.capabilities ?: loaded?.project?.capabilities)
                         val isLead = isCurrentUserLead(project)
@@ -453,6 +455,7 @@ class ManageProjectViewModel(
             return
         }
         _projectRenameState.value = ProjectRenameState.Saving(newSlug)
+        val writeEpoch = repository.captureCacheEpoch()
         viewModelScope.launch {
             try {
                 when (val result = apiClient.service.updateProject(projectReference = projectId, projectSlug = newSlug)) {
@@ -461,9 +464,10 @@ class ManageProjectViewModel(
                         projectSlug = result.data.projectId
                         repository.invalidateProjects()
                         repository.invalidateProject(projectId)
+                        repository.invalidateCollections(epoch = writeEpoch)
                         if (oldSlug.isNotBlank()) {
                             repository.invalidateProject(oldSlug)
-                            repository.invalidateProjectData(oldSlug)
+                            repository.invalidateProjectData(oldSlug, writeEpoch)
                             repository.invalidatePendingJoinRequestCount(oldSlug)
                         }
                         val loaded = _state.value as? ManageProjectState.Loaded
@@ -572,6 +576,7 @@ class ManageProjectViewModel(
         val preview = (_leadershipTransferState.value as? LeadershipTransferState.PreviewReady)?.preview ?: return
         val newOwnerId = preview.newOwner.uniqueId ?: return
         _leadershipTransferState.value = LeadershipTransferState.Transferring(preview)
+        val writeEpoch = repository.captureCacheEpoch()
         viewModelScope.launch {
             try {
                 when (val result = apiClient.service.transferResourceOwnership(projectId, newOwnerId, confirm = true)) {
@@ -579,6 +584,7 @@ class ManageProjectViewModel(
                         repository.invalidateProjects()
                         repository.invalidateProject(projectId)
                         repository.invalidateProjectMembers(projectId)
+                        repository.invalidateCollections(epoch = writeEpoch)
                         val loaded = _state.value as? ManageProjectState.Loaded
                         if (loaded != null) {
                             val project = loaded.project.copy(
@@ -897,13 +903,15 @@ class ManageProjectViewModel(
         val orcid = currentUserOrcid ?: return
         val loaded = _state.value as? ManageProjectState.Loaded ?: return
         if (!loaded.canLeave) return
+        val writeEpoch = repository.captureCacheEpoch()
         viewModelScope.launch {
             try {
                 when (val result = apiClient.service.removeProjectMember(projectId, orcid)) {
                     is ApiResult.Success -> {
                         repository.invalidateProjects()
                         repository.invalidateProject(projectId)
-                        repository.invalidateProjectData(projectSlug)
+                        repository.invalidateProjectData(projectSlug, writeEpoch)
+                        repository.invalidateCollections(epoch = writeEpoch)
                         repository.invalidateProjectMembers(projectId)
                         repository.invalidatePendingJoinRequestCount(projectSlug)
                         onLeft()

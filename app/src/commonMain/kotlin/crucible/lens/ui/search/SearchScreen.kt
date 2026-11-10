@@ -32,7 +32,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import crucible.lens.data.model.ResourceSearchResult
 import crucible.lens.data.repository.CrucibleRepository
-import crucible.lens.ui.common.FilterSheet
+import crucible.lens.ui.common.CollectionFilterSheet
 import crucible.lens.ui.common.SearchFilters
 import crucible.lens.ui.common.SectionHeader
 import crucible.lens.ui.common.EmptyListCard
@@ -91,12 +91,11 @@ fun SearchScreen(
     var usersExpanded by rememberSaveable { mutableStateOf(true) }
 
     val facets: FacetSuggestionsViewModel = koinViewModel(key = "search-facets")
-    val facetState by facets.state.collectAsStateWithLifecycle()
     val sequences = koinInject<ResourceSequences>()
     fun facetSpecs(filters: SearchFilters) = listOf(CollectionSpec(ResourceKind.Sample, samples = filters.toSampleCollectionQuery()), CollectionSpec(ResourceKind.Dataset, datasets = filters.toDatasetCollectionQuery()))
     val activeFilters = searchState.filters
     val isFilterLoading = searchState.isLoading && activeFilters.isActive && !metadataMode
-    var showFilterSheet by remember { mutableStateOf(false) }
+    var showFilterSheet by rememberSaveable { mutableStateOf(false) }
 
     val nameResults = searchState.resourceResults
     val userResults = searchState.userResults
@@ -218,7 +217,6 @@ fun SearchScreen(
                                     if (activeFilters.isActive) Badge { Text(activeFilters.activeCount.toString()) }
                                 }) {
                                     IconButton(onClick = {
-                                        facets.load(facetSpecs(activeFilters))
                                         showFilterSheet = true
                                     }) {
                                         AppIcon(AppIcons.Filter)
@@ -495,15 +493,10 @@ fun SearchScreen(
     }
 
     if (showFilterSheet) {
-        FilterSheet(
+        CollectionFilterSheet(
             filters = activeFilters,
-            suggestions = facetState.suggestions,
-            suggestionsLoading = facetState.loading,
-            hasMoreSuggestions = facetState.hasMore,
-            onMoreSuggestions = facets::loadMore,
-            suggestionsError = facetState.error,
-            onRetrySuggestions = facets::retry,
-            onFiltersChanged = { facets.load(facetSpecs(it)) },
+            viewModel = facets,
+            specs = { facetSpecs(it) },
             onApply = viewModel::setFilters,
             onDismiss = { showFilterSheet = false }
         )

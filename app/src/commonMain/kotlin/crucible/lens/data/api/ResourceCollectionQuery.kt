@@ -5,6 +5,7 @@ import crucible.lens.data.model.FacetBucket
 import crucible.lens.data.model.ProjectScope
 import crucible.lens.data.model.SampleFacetField
 
+@kotlinx.serialization.Serializable
 enum class ResourceVisibility(val apiValue: String) {
     Public("public"),
     Private("private")

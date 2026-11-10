@@ -51,7 +51,11 @@ import crucible.lens.ui.common.AppIcons
 import crucible.lens.ui.common.AppScaffold
 import crucible.lens.ui.common.CollapsingAppTopBar
 import crucible.lens.ui.common.CopyIdMenuItem
-import crucible.lens.ui.common.FilterSheet
+import crucible.lens.ui.common.CollectionFilterSheet
+import crucible.lens.ui.common.SearchFiltersSaver
+import crucible.lens.ui.common.SortStateSaver
+import crucible.lens.ui.common.enumStateSaver
+import crucible.lens.ui.common.actions
 import crucible.lens.ui.common.GroupByOption
 import crucible.lens.ui.common.LazyColumnScrollbar
 import crucible.lens.ui.common.RefreshMenuItem
@@ -101,12 +105,11 @@ fun InstrumentDetailScreen(
     val browser: ResourceBrowserViewModel = koinViewModel(key = "instrument-datasets:$instrumentId")
     val browseState by browser.state.collectAsStateWithLifecycle()
     val facets: FacetSuggestionsViewModel = koinViewModel(key = "instrument-facets:$instrumentId")
-    val facetState by facets.state.collectAsStateWithLifecycle()
-    var activeFilters by remember { mutableStateOf(SearchFilters()) }
-    var sortState by remember { mutableStateOf(SortState(SortField.DATE, ascending = false)) }
+    var activeFilters by rememberSaveable(stateSaver = SearchFiltersSaver) { mutableStateOf(SearchFilters()) }
+    var sortState by rememberSaveable(stateSaver = SortStateSaver) { mutableStateOf(SortState(SortField.DATE, ascending = false)) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var groupBy by remember { mutableStateOf(InstrumentDatasetGroupBy.MEASUREMENT) }
-    var showFilterSheet by remember { mutableStateOf(false) }
+    var groupBy by rememberSaveable(stateSaver = enumStateSaver<InstrumentDatasetGroupBy>()) { mutableStateOf(InstrumentDatasetGroupBy.MEASUREMENT) }
+    var showFilterSheet by rememberSaveable { mutableStateOf(false) }
 
     var overflowMenuExpanded by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -129,9 +132,12 @@ fun InstrumentDetailScreen(
 
     // Restore the persisted grouping on first composition, mirroring ProjectDetailScreen. valueOf
     // is guarded because a stored name can outlive its enum entry across an app update.
+    var groupingRestored by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
+        if (groupingRestored) return@LaunchedEffect
         groupBy = runCatching { InstrumentDatasetGroupBy.valueOf(prefs.instrumentGroupBy.first()) }
             .getOrDefault(InstrumentDatasetGroupBy.MEASUREMENT).let { if (it == InstrumentDatasetGroupBy.DATE) InstrumentDatasetGroupBy.MEASUREMENT else it }
+        groupingRestored = true
     }
 
     LaunchedEffect(instrumentId) { viewModel.load(instrumentId) }
@@ -246,7 +252,7 @@ fun InstrumentDetailScreen(
         }
     ) { padding ->
         PullToRefreshBox(
-            isRefreshing = browseState.loading,
+            isRefreshing = browseState.isRefreshing,
             onRefresh = { viewModel.load(instrumentId, forceRefresh = true); browser.refresh() },
             modifier = Modifier.fillMaxSize().padding(padding)
         ) {
@@ -277,7 +283,6 @@ fun InstrumentDetailScreen(
                             },
                             filterCount = activeFilters.activeCount,
                             onFilterClick = {
-                                facets.load(listOf(query))
                                 showFilterSheet = true
                             }
                         )
@@ -288,7 +293,7 @@ fun InstrumentDetailScreen(
                             ErrorCard(title = "Could Not Load Instrument", message = message, modifier = Modifier.padding(16.dp), onRetry = { viewModel.load(instrumentId, forceRefresh = true) })
                         }
                     }
-                    resourceBrowserItems(browseState, browser, graphExplorerUrl, onDatasetClick, searchQuery)
+                    resourceBrowserItems(browseState, browser.actions(onDatasetClick, searchQuery), graphExplorerUrl, searchQuery)
                 }
                 LazyColumnScrollbar(listState = listState, modifier = Modifier.fillMaxHeight().align(Alignment.CenterEnd))
                 ScrollToTopButton(
@@ -301,15 +306,10 @@ fun InstrumentDetailScreen(
     }
 
     if (showFilterSheet) {
-        FilterSheet(
+        CollectionFilterSheet(
             filters = activeFilters,
-            suggestions = facetState.suggestions,
-            suggestionsLoading = facetState.loading,
-            hasMoreSuggestions = facetState.hasMore,
-            onMoreSuggestions = facets::loadMore,
-            suggestionsError = facetState.error,
-            onRetrySuggestions = facets::retry,
-            onFiltersChanged = { facets.load(listOf(spec(it))) },
+            viewModel = facets,
+            specs = { listOf(spec(it)) },
             datasetOnly = true,
             hideInstrumentFilter = true,
             onApply = { activeFilters = it },
