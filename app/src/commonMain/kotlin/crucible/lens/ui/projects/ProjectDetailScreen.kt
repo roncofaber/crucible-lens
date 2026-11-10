@@ -40,33 +40,26 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import crucible.lens.data.api.normalizeFacetBuckets
 import crucible.lens.data.model.Dataset
-import crucible.lens.data.model.FacetBucket
-import crucible.lens.data.model.InstrumentReference
 import crucible.lens.data.model.Sample
-import crucible.lens.data.model.User
-import crucible.lens.data.model.creationTimeOrEmpty
-import crucible.lens.data.model.resolvedInstrumentName
 import crucible.lens.data.preferences.AppPreferences
 import crucible.lens.data.sync.ProjectSyncTarget
 import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.data.util.SortState
 import crucible.lens.data.util.formatDateTime
-import crucible.lens.data.util.matchesSearch
 import crucible.lens.data.util.userDisplayName
 import crucible.lens.platform.copyToClipboard
 import crucible.lens.platform.buildCrucibleWebUrl
@@ -82,11 +75,9 @@ import crucible.lens.ui.common.CollapsingAppTopBar
 import crucible.lens.ui.common.ContentFastCrossfadeSpec
 import crucible.lens.ui.common.CopyIdMenuItem
 import crucible.lens.ui.common.ErrorCard
-import crucible.lens.ui.common.FacetSuggestions
 import crucible.lens.ui.common.FilterSheet
 import crucible.lens.ui.common.IdText
 import crucible.lens.ui.common.GroupByOption
-import crucible.lens.ui.common.LoadState
 import crucible.lens.ui.common.NotificationDot
 import crucible.lens.ui.common.OpenInWebMenuItem
 import crucible.lens.ui.common.RefreshMenuItem
@@ -97,11 +88,14 @@ import crucible.lens.ui.common.TabSwitchSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import crucible.lens.data.api.*
+import crucible.lens.ui.common.ResourceBrowser
+import crucible.lens.ui.common.toDatasetCollectionQuery
+import crucible.lens.ui.common.toSampleCollectionQuery
+import crucible.lens.ui.common.ResourceBrowserViewModel
+import crucible.lens.ui.common.FacetSuggestionsViewModel
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
-
-// ProjectContent is defined in ProjectDetailViewModel.kt; the resource lists, their group-by enums
-// and grouping logic live in ProjectResourceLists.kt.
 
 @OptIn(ExperimentalAnimationApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -110,7 +104,7 @@ fun ProjectDetailScreen(
     graphExplorerUrl: String,
     onBack: () -> Unit,
     onHome: () -> Unit,
-    onResourceClick: (uuid: String, groupBy: String) -> Unit,
+    onResourceClick: (uuid: String, sequence: String?) -> Unit,
     isPinned: Boolean = false,
     onTogglePin: () -> Unit = {},
     isSynced: Boolean = false,
@@ -136,9 +130,6 @@ fun ProjectDetailScreen(
         repository.fetchProject(projectReference)
     }
 
-    // Member list — fetched alongside the project so the collapsing header's member count is
-    // ready without a dedicated round trip; also the shared cache rememberOwnerNames reads from
-    // when grouping by owner, so opening this screen once warms that path too.
     val members by repository.observeProjectMembers(projectReference)
         .collectAsStateWithLifecycle(initialValue = repository.getCachedProjectMembers(projectReference))
     LaunchedEffect(projectReference) {
@@ -189,30 +180,28 @@ fun ProjectDetailScreen(
     val projectWebUrl = buildCrucibleWebUrl(graphExplorerUrl, projectSlug ?: projectReference)
     val prefs = koinInject<AppPreferences>()
 
-    val loadState by viewModel.loadState.collectAsStateWithLifecycle()
-    val sharedLoadState by viewModel.sharedLoadState.collectAsStateWithLifecycle()
+    val sampleBrowser: ResourceBrowserViewModel = koinViewModel(key = "project-samples:$projectReference")
+    val datasetBrowser: ResourceBrowserViewModel = koinViewModel(key = "project-datasets:$projectReference")
+    val sampleState by sampleBrowser.state.collectAsStateWithLifecycle()
+    val datasetState by datasetBrowser.state.collectAsStateWithLifecycle()
+    val facets: FacetSuggestionsViewModel = koinViewModel(key = "project-facets:$projectReference")
+    val facetState by facets.state.collectAsStateWithLifecycle()
     val pagerState = rememberPagerState(pageCount = { 2 })
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var activeFilters by remember { mutableStateOf(SearchFilters()) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var sampleGroupBy by remember { mutableStateOf(SampleGroupBy.TYPE) }
     var datasetGroupBy by remember { mutableStateOf(DatasetGroupBy.MEASUREMENT) }
-    var sortState by remember { mutableStateOf(SortState()) }
+    var sortState by remember { mutableStateOf(SortState(crucible.lens.data.util.SortField.DATE, ascending = false)) }
     val scope = rememberCoroutineScope()
 
-    // The underlying API call has no group_name filter — it always returns every project this
-    // user leads, not just this one — so this is as cheap as ProjectsListScreen's refresh, just
-    // scoped here to write/zero this project's cache entry.
     fun refreshProjectDetail() {
         syncTarget?.let { target ->
-            viewModel.load(target, ctx, accountId, isSynced, forceRefresh = true)
-            viewModel.loadShared(target.projectMfid, forceRefresh = true)
+            sampleBrowser.refresh()
+            datasetBrowser.refresh()
             val slug = target.projectSlug
             if (isConfidentlyNonMember) viewModel.loadJoinRequestStatus(slug, forceRefresh = true)
         }
-        // load() only force-refreshes samples/datasets. The collapsing header reads the project
-        // and its member list from two other caches, so without these a pull-to-refresh left the
-        // title, organization, lead and member count stale until their TTL lapsed.
         scope.launch {
             try { repository.fetchProject(projectReference, forceRefresh = true) }
             catch (e: CancellationException) { throw e }
@@ -239,9 +228,9 @@ fun ProjectDetailScreen(
     // valueOf would throw out of this effect rather than fall back.
     LaunchedEffect(Unit) {
         sampleGroupBy = runCatching { SampleGroupBy.valueOf(prefs.sampleGroupBy.first()) }
-            .getOrDefault(SampleGroupBy.TYPE)
+            .getOrDefault(SampleGroupBy.TYPE).let { if (it == SampleGroupBy.DATE) SampleGroupBy.TYPE else it }
         datasetGroupBy = runCatching { DatasetGroupBy.valueOf(prefs.datasetGroupBy.first()) }
-            .getOrDefault(DatasetGroupBy.MEASUREMENT)
+            .getOrDefault(DatasetGroupBy.MEASUREMENT).let { if (it == DatasetGroupBy.DATE) DatasetGroupBy.MEASUREMENT else it }
         if (!initialTabLoaded) {
             initialTabLoaded = true
             val tab = prefs.defaultProjectTab.first()
@@ -251,35 +240,30 @@ fun ProjectDetailScreen(
         }
     }
 
-    val activeLoadState = mergeProjectLoadStates(loadState, sharedLoadState)
-    val projectContent = (activeLoadState as? LoadState.Success)?.data
-    val samples = projectContent?.samples ?: emptyList()
-    val datasets = projectContent?.datasets ?: emptyList()
-    val isFiltering = searchQuery.isNotBlank() || activeFilters.isActive
-    val filteredSamples = remember(activeLoadState, searchQuery, activeFilters, currentUserOrcid) {
-        samples.filter { sample ->
-            (searchQuery.isBlank() || sample.matchesSearch(searchQuery)) &&
-                sample.matchesProjectFilters(activeFilters, currentUserOrcid)
-        }
+    val collectionScope = CollectionScope(projectMfid = project?.uniqueId ?: projectReference)
+    fun specs(filters: SearchFilters) = listOf(
+        CollectionSpec(ResourceKind.Sample, samples = filters.toSampleCollectionQuery(), scope = collectionScope).ordered(sortState),
+        CollectionSpec(ResourceKind.Dataset, datasets = filters.toDatasetCollectionQuery(), scope = collectionScope).ordered(sortState)
+    )
+    val queries = specs(activeFilters)
+    val sampleFacet = when (sampleGroupBy) {
+        SampleGroupBy.TYPE -> CollectionFacet.Type
+        SampleGroupBy.OWNER -> CollectionFacet.Owner
+        else -> null
     }
-    val filteredDatasets = remember(activeLoadState, searchQuery, activeFilters, currentUserOrcid) {
-        datasets.filter { dataset ->
-            (searchQuery.isBlank() || dataset.matchesSearch(searchQuery)) &&
-                dataset.matchesProjectFilters(activeFilters, currentUserOrcid)
-        }
+    val datasetFacet = when (datasetGroupBy) {
+        DatasetGroupBy.MEASUREMENT -> CollectionFacet.Measurement
+        DatasetGroupBy.INSTRUMENT -> CollectionFacet.Instrument
+        DatasetGroupBy.FORMAT -> CollectionFacet.Format
+        DatasetGroupBy.SESSION -> CollectionFacet.Session
+        DatasetGroupBy.OWNER -> CollectionFacet.Owner
+        else -> null
     }
-    val facetSuggestions = remember(samples, datasets, members) {
-        buildProjectFacetSuggestions(samples, datasets, members)
-    }
-
-    // Skipped for non-members: the list endpoints filter everything out for them anyway, and the
-    // content area is replaced by NonMemberContent. Guarded rather than unconditional so a warm
-    // member-list cache (the usual case, per the seed above) avoids the round trip entirely; on a
-    // cold cache isConfidentlyNonMember is false on the first frame, so members never wait.
-    LaunchedEffect(syncTarget, accountId, isSynced, isConfidentlyNonMember) {
-        if (!isConfidentlyNonMember && syncTarget != null) {
-            viewModel.load(syncTarget, ctx, accountId, isSynced)
-            viewModel.loadShared(syncTarget.projectMfid)
+    LaunchedEffect(queries, sampleFacet, datasetFacet, isConfidentlyNonMember, isSynced, accountId) {
+        if (!isConfidentlyNonMember) {
+            if (isSynced && accountId != null && syncTarget != null) viewModel.restoreOffline(syncTarget, ctx, accountId)
+            sampleBrowser.load(queries[0], sampleFacet)
+            datasetBrowser.load(queries[1], datasetFacet)
         }
     }
 
@@ -418,7 +402,7 @@ fun ProjectDetailScreen(
         }
     ) { padding ->
         PullToRefreshBox(
-            isRefreshing = activeLoadState.isRefreshingNow,
+            isRefreshing = sampleState.loading || datasetState.loading,
             onRefresh = { refreshProjectDetail() },
             modifier = Modifier
                 .fillMaxSize()
@@ -454,9 +438,9 @@ fun ProjectDetailScreen(
                         ResourceControlsBar(
                             searchQuery = searchQuery,
                             onSearchChange = { searchQuery = it },
-                            searchPlaceholder = "Search samples and datasets…",
+                            searchPlaceholder = "Find loaded resources…",
                             groupOptions = if (pagerState.currentPage == 0) {
-                                SampleGroupBy.entries.map { opt ->
+                                SampleGroupBy.entries.filter { it != SampleGroupBy.DATE }.map { opt ->
                                     GroupByOption(opt.label, opt == sampleGroupBy) {
                                         sampleGroupBy = opt
                                         scope.launch { prefs.saveSampleGroupBy(opt.name) }
@@ -464,7 +448,7 @@ fun ProjectDetailScreen(
                                     }
                                 }
                             } else {
-                                DatasetGroupBy.entries.map { opt ->
+                                DatasetGroupBy.entries.filter { it != DatasetGroupBy.DATE }.map { opt ->
                                     GroupByOption(opt.label, opt == datasetGroupBy) {
                                         datasetGroupBy = opt
                                         scope.launch { prefs.saveDatasetGroupBy(opt.name) }
@@ -473,22 +457,23 @@ fun ProjectDetailScreen(
                                 }
                             },
                             sortState = sortState,
+                            sortFields = listOf(crucible.lens.data.util.SortField.NAME, crucible.lens.data.util.SortField.DATE, crucible.lens.data.util.SortField.ACTIVITY),
                             onSortStateChange = { sortState = it; showToast(ctx, "Sorted by ${it.field.label} ${if (it.ascending) "↑" else "↓"}") },
                             filterCount = activeFilters.activeCount,
-                            onFilterClick = { showFilterSheet = true },
+                            onFilterClick = { facets.load(queries); showFilterSheet = true },
                             containerColor = MaterialTheme.colorScheme.surface
                         )
                         PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
                             ResourceTab(
                                 selected = pagerState.currentPage == 0,
-                                label = tabLabel("Samples", filteredSamples.size, samples.size, isFiltering),
+                                label = "Samples",
                                 icon = AppIcons.Sample,
                                 contentDescription = "samples_tab_label",
                                 onClick = { scope.launch { pagerState.animateScrollToPage(0, animationSpec = TabSwitchSpec) } }
                             )
                             ResourceTab(
                                 selected = pagerState.currentPage == 1,
-                                label = tabLabel("Datasets", filteredDatasets.size, datasets.size, isFiltering),
+                                label = "Datasets",
                                 icon = AppIcons.Dataset,
                                 contentDescription = "datasets_tab_label",
                                 onClick = { scope.launch { pagerState.animateScrollToPage(1, animationSpec = TabSwitchSpec) } }
@@ -502,32 +487,8 @@ fun ProjectDetailScreen(
                             .fillMaxWidth()
                     ) { page ->
                         when (page) {
-                            0 -> SamplesList(
-                                samples = filteredSamples,
-                                isFiltered = isFiltering,
-                                fromCache = (activeLoadState as? LoadState.Success)?.fromCache ?: false,
-                                projectContextResourceIds = projectContent?.sharedSampleIds.orEmpty(),
-                                projectId = projectSlug ?: projectReference,
-                                graphExplorerUrl = graphExplorerUrl,
-                                groupBy = sampleGroupBy,
-                                sortState = sortState,
-                                onSampleClick = { uuid -> onResourceClick(uuid, sampleGroupBy.name) },
-                                loadState = activeLoadState,
-                                onRetry = { refreshProjectDetail() }
-                            )
-                            1 -> DatasetsList(
-                                datasets = filteredDatasets,
-                                isFiltered = isFiltering,
-                                fromCache = (activeLoadState as? LoadState.Success)?.fromCache ?: false,
-                                projectContextResourceIds = projectContent?.sharedDatasetIds.orEmpty(),
-                                projectId = projectSlug ?: projectReference,
-                                graphExplorerUrl = graphExplorerUrl,
-                                groupBy = datasetGroupBy,
-                                sortState = sortState,
-                                onDatasetClick = { uuid -> onResourceClick(uuid, datasetGroupBy.name) },
-                                loadState = activeLoadState,
-                                onRetry = { refreshProjectDetail() }
-                            )
+                            0 -> ResourceBrowser(sampleState, sampleBrowser, graphExplorerUrl, onResourceClick, searchQuery)
+                            1 -> ResourceBrowser(datasetState, datasetBrowser, graphExplorerUrl, onResourceClick, searchQuery)
                         }
                     }
                 }
@@ -538,7 +499,13 @@ fun ProjectDetailScreen(
     if (showFilterSheet) {
         FilterSheet(
             filters = activeFilters,
-            suggestions = facetSuggestions,
+            suggestions = facetState.suggestions,
+            suggestionsError = facetState.error,
+            suggestionsLoading = facetState.loading,
+            hasMoreSuggestions = facetState.hasMore,
+            onMoreSuggestions = facets::loadMore,
+            onRetrySuggestions = facets::retry,
+            onFiltersChanged = { facets.load(specs(it)) },
             hideProjectFilter = true,
             onApply = { activeFilters = it },
             onDismiss = { showFilterSheet = false }
@@ -557,146 +524,6 @@ fun ProjectDetailScreen(
     }
 }
 
-private fun tabLabel(name: String, filtered: Int, total: Int, isFiltering: Boolean): String =
-    if (!isFiltering) "$name ($total)" else "$name ($filtered/$total)"
-
-private fun Sample.matchesProjectFilters(filters: SearchFilters, currentUserOrcid: String?): Boolean {
-    if (!filters.isActive) return true
-    if (filters.ownedByMe && (currentUserOrcid == null || (ownerOrcid != currentUserOrcid && owner?.uniqueId != currentUserOrcid))) return false
-    if (!filters.ownedByMe && filters.ownerId.isNotBlank()) {
-        val q = filters.ownerId.trim()
-        val matchesOrcid = ownerOrcid?.contains(q, ignoreCase = true) == true
-        val matchesOwner = owner?.let {
-            it.uniqueId?.contains(q, ignoreCase = true) == true ||
-                it.username?.contains(q, ignoreCase = true) == true ||
-                userDisplayName(it).contains(q, ignoreCase = true)
-        } == true
-        if (!matchesOrcid && !matchesOwner) return false
-    }
-    if (filters.visibility == crucible.lens.data.api.ResourceVisibility.Public && isPublic != true) return false
-    if (filters.visibility == crucible.lens.data.api.ResourceVisibility.Private && isPublic == true) return false
-    if (filters.sampleType.isNotBlank() && sampleType?.contains(filters.sampleType.trim(), ignoreCase = true) != true) return false
-    if (filters.sampleTypeMissing && !sampleType.isNullOrBlank()) return false
-    val createdDate = creationTimeOrEmpty().take(10)
-    if (filters.createdAfter.isNotBlank() && (createdDate.isBlank() || createdDate < filters.createdAfter.trim().take(10))) return false
-    if (filters.createdBefore.isNotBlank() && (createdDate.isBlank() || createdDate > filters.createdBefore.trim().take(10))) return false
-    return true
-}
-
-private fun Dataset.matchesProjectFilters(filters: SearchFilters, currentUserOrcid: String?): Boolean {
-    if (!filters.isActive) return true
-    if (filters.ownedByMe && (currentUserOrcid == null || (ownerOrcid != currentUserOrcid && owner?.uniqueId != currentUserOrcid))) return false
-    if (!filters.ownedByMe && filters.ownerId.isNotBlank()) {
-        val q = filters.ownerId.trim()
-        val matchesOrcid = ownerOrcid?.contains(q, ignoreCase = true) == true
-        val matchesOwner = owner?.let {
-            it.uniqueId?.contains(q, ignoreCase = true) == true ||
-                it.username?.contains(q, ignoreCase = true) == true ||
-                userDisplayName(it).contains(q, ignoreCase = true)
-        } == true
-        if (!matchesOrcid && !matchesOwner) return false
-    }
-    if (filters.visibility == crucible.lens.data.api.ResourceVisibility.Public && isPublic != true) return false
-    if (filters.visibility == crucible.lens.data.api.ResourceVisibility.Private && isPublic == true) return false
-    if (filters.measurement.isNotBlank() && measurement?.contains(filters.measurement.trim(), ignoreCase = true) != true) return false
-    if (filters.instrumentName.isNotBlank()) {
-        val q = filters.instrumentName.trim()
-        val matchesInstr = resolvedInstrumentName?.contains(q, ignoreCase = true) == true ||
-            instrumentId?.contains(q, ignoreCase = true) == true ||
-            instrument?.uniqueId?.contains(q, ignoreCase = true) == true
-        if (!matchesInstr) return false
-    }
-    if (filters.dataFormat.isNotBlank() && dataFormat?.contains(filters.dataFormat.trim(), ignoreCase = true) != true) return false
-    if (filters.dataType.isNotBlank() && dataType?.contains(filters.dataType.trim(), ignoreCase = true) != true) return false
-    if (filters.sessionName.isNotBlank() && sessionName?.contains(filters.sessionName.trim(), ignoreCase = true) != true) return false
-    if (filters.keyword.isNotBlank()) {
-        val kw = filters.keyword.trim()
-        val matchesKeyword = name.contains(kw, ignoreCase = true) ||
-            description?.contains(kw, ignoreCase = true) == true ||
-            scientificMetadata?.toString()?.contains(kw, ignoreCase = true) == true
-        if (!matchesKeyword) return false
-    }
-    if (filters.instrumentMissing && !(instrumentId.isNullOrBlank() && instrumentName.isNullOrBlank() && instrument == null)) return false
-    if (filters.measurementMissing && !measurement.isNullOrBlank()) return false
-    if (filters.dataFormatMissing && !dataFormat.isNullOrBlank()) return false
-    if (filters.sessionNameMissing && !sessionName.isNullOrBlank()) return false
-    val createdDate = creationTimeOrEmpty().take(10)
-    if (filters.createdAfter.isNotBlank() && (createdDate.isBlank() || createdDate < filters.createdAfter.trim().take(10))) return false
-    if (filters.createdBefore.isNotBlank() && (createdDate.isBlank() || createdDate > filters.createdBefore.trim().take(10))) return false
-    return true
-}
-
-private fun buildProjectFacetSuggestions(
-    samples: List<Sample>,
-    datasets: List<Dataset>,
-    members: List<User>?
-): FacetSuggestions {
-    val memberMap = members.orEmpty().mapNotNull { u -> u.uniqueId?.let { it to u } }.toMap()
-    val ownerCounts = linkedMapOf<String, Int>()
-    val ownerObjects = linkedMapOf<String, User>()
-    samples.forEach { s ->
-        val orcid = s.ownerOrcid ?: s.owner?.uniqueId
-        if (!orcid.isNullOrBlank()) {
-            ownerCounts[orcid] = (ownerCounts[orcid] ?: 0) + 1
-            val user = s.owner ?: memberMap[orcid]
-            if (user != null) ownerObjects[orcid] = user
-        }
-    }
-    datasets.forEach { d ->
-        val orcid = d.ownerOrcid ?: d.owner?.uniqueId
-        if (!orcid.isNullOrBlank()) {
-            ownerCounts[orcid] = (ownerCounts[orcid] ?: 0) + 1
-            val user = d.owner ?: memberMap[orcid]
-            if (user != null) ownerObjects[orcid] = user
-        }
-    }
-    val ownerBuckets = ownerCounts.map { (orcid, count) ->
-        val user = ownerObjects[orcid]
-        FacetBucket(
-            value = orcid,
-            label = user?.let(::userDisplayName) ?: orcid,
-            count = count,
-            owner = user
-        )
-    }
-
-    val instrCounts = linkedMapOf<String, Int>()
-    val instrLabels = linkedMapOf<String, String>()
-    val instrObjects = linkedMapOf<String, InstrumentReference>()
-    datasets.forEach { d ->
-        val key = d.resolvedInstrumentName ?: d.instrumentId ?: d.instrument?.uniqueId
-        if (!key.isNullOrBlank()) {
-            instrCounts[key] = (instrCounts[key] ?: 0) + 1
-            instrLabels[key] = d.resolvedInstrumentName ?: key
-            if (d.instrument != null) instrObjects[key] = d.instrument
-        }
-    }
-    val instrumentBuckets = instrCounts.map { (key, count) ->
-        FacetBucket(
-            value = key,
-            label = instrLabels[key] ?: key,
-            count = count,
-            instrument = instrObjects[key]
-        )
-    }
-
-    fun countStrings(values: Iterable<String?>): List<FacetBucket> =
-        values.mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
-            .groupingBy { it }
-            .eachCount()
-            .map { (v, c) -> FacetBucket(value = v, label = v, count = c) }
-
-    return FacetSuggestions(
-        owners = normalizeFacetBuckets(ownerBuckets),
-        sampleTypes = normalizeFacetBuckets(countStrings(samples.map { it.sampleType })),
-        measurements = normalizeFacetBuckets(countStrings(datasets.map { it.measurement })),
-        instruments = normalizeFacetBuckets(instrumentBuckets),
-        dataFormats = normalizeFacetBuckets(countStrings(datasets.map { it.dataFormat })),
-        sessionNames = normalizeFacetBuckets(countStrings(datasets.map { it.sessionName }))
-    )
-}
-
-@OptIn(ExperimentalAnimationApi::class)
 @Composable
 private fun ResourceTab(
     selected: Boolean,

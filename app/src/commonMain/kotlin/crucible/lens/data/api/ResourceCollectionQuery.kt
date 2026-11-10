@@ -19,6 +19,10 @@ enum class PageDirection(val apiValue: String) {
     Descending("desc")
 }
 
+enum class ResourceSort(val apiValue: String) {
+    Created("created"), Modified("updated"), Name("name")
+}
+
 data class ResourceCollectionQuery(
     val projectId: String? = null,
     val projectMfid: String? = null,
@@ -26,10 +30,13 @@ data class ResourceCollectionQuery(
     val ownerId: String? = null,
     val creationTimeGte: String? = null,
     val creationTimeLte: String? = null,
+    val modificationTimeGte: String? = null,
+    val modificationTimeLte: String? = null,
+    val ownerIdIsNull: Boolean? = null,
     val visibility: ResourceVisibility? = null,
     val affiliation: ResourceAffiliation? = null,
     val projectMfidIsNull: Boolean? = null,
-    val sort: String? = null,
+    val sort: ResourceSort? = null,
     val direction: PageDirection? = null
 )
 
@@ -42,7 +49,7 @@ data class SampleCollectionQuery(
         val baseResource = resource.copy(sort = null, direction = null)
         return when (field) {
             SampleFacetField.SampleType -> copy(resource = baseResource, sampleType = null, sampleTypeIsNull = null)
-            SampleFacetField.Owner -> copy(resource = baseResource.copy(ownerId = null, affiliation = null))
+            SampleFacetField.Owner -> copy(resource = baseResource.copy(ownerId = null, ownerIdIsNull = null))
             SampleFacetField.Project -> copy(
                 resource = baseResource.copy(
                     projectId = null,
@@ -75,7 +82,7 @@ data class DatasetCollectionQuery(
             DatasetFacetField.Session -> copy(resource = baseResource, sessionName = null, sessionNameIsNull = null)
             DatasetFacetField.Measurement -> copy(resource = baseResource, measurement = null, measurementIsNull = null)
             DatasetFacetField.DataFormat -> copy(resource = baseResource, dataFormat = null, dataFormatIsNull = null)
-            DatasetFacetField.Owner -> copy(resource = baseResource.copy(ownerId = null, affiliation = null))
+            DatasetFacetField.Owner -> copy(resource = baseResource.copy(ownerId = null, ownerIdIsNull = null))
             DatasetFacetField.Instrument -> copy(
                 resource = baseResource,
                 instrumentMfid = null,
@@ -96,8 +103,8 @@ data class DatasetCollectionQuery(
 
 fun normalizeFacetBuckets(buckets: List<FacetBucket>): List<FacetBucket> =
     buckets
-        .filter { !it.value.isNullOrBlank() && it.count > 0 }
-        .groupBy { it.value!!.trim() }
+        .filter { it.count > 0 }
+        .groupBy { it.value }
         .map { (value, group) ->
             val first = group.first()
             FacetBucket(
@@ -110,26 +117,3 @@ fun normalizeFacetBuckets(buckets: List<FacetBucket>): List<FacetBucket> =
                 project = group.firstNotNullOfOrNull { it.project }
             )
         }
-        .sortedBy { it.displayLabel.lowercase() }
-
-data class SampleSiblingQuery(
-    val anchorMfid: String,
-    val projectId: String,
-    val direction: PageDirection,
-    val sampleType: String? = null,
-    val ownerId: String? = null,
-    val limit: Int = 40
-)
-
-data class DatasetSiblingQuery(
-    val anchorMfid: String,
-    val projectId: String,
-    val direction: PageDirection,
-    val measurement: String? = null,
-    val instrumentMfid: String? = null,
-    val instrumentName: String? = null,
-    val dataFormat: String? = null,
-    val sessionName: String? = null,
-    val ownerId: String? = null,
-    val limit: Int = 40
-)

@@ -4,6 +4,9 @@ import crucible.lens.data.api.ApiClient
 import crucible.lens.data.auth.OAuthClient
 import crucible.lens.data.auth.OAuthSessionManager
 import crucible.lens.ui.settings.BrowserLoginViewModel
+import crucible.lens.ui.common.ResourceBrowserViewModel
+import crucible.lens.ui.common.FacetSuggestionsViewModel
+import crucible.lens.data.repository.ResourceSequences
 import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.data.sync.DataSyncManager
 import crucible.lens.ui.create.CreateDatasetViewModel
@@ -12,6 +15,7 @@ import crucible.lens.ui.create.CreateProjectViewModel
 import crucible.lens.ui.create.CreateSampleViewModel
 import crucible.lens.ui.create.EditResourceViewModel
 import crucible.lens.ui.access.ManageResourceAccessViewModel
+import crucible.lens.ui.detail.ResourceSequenceViewModel
 import crucible.lens.ui.detail.ResourceDetailViewModel
 import crucible.lens.ui.detail.LineageViewModel
 import crucible.lens.ui.detail.LinkResourceViewModel
@@ -42,7 +46,11 @@ val appModule = module {
     single { ApiClient(get()) }
     single { CrucibleRepository(get()) }
     single { DataSyncManager(get()) }
+    single { ResourceSequences(get()) }
+    viewModelOf(::ResourceBrowserViewModel)
+    viewModelOf(::FacetSuggestionsViewModel)
 
+    viewModelOf(::ResourceSequenceViewModel)
     viewModelOf(::ResourceDetailViewModel)
     viewModelOf(::LineageViewModel)
     viewModelOf(::LinkResourceViewModel)

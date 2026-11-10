@@ -266,31 +266,13 @@ loadState is LoadState.Loading -> items(count = 6, key = { "__skeleton_${it}__" 
 
 ---
 
-## Tabs + grouping (`ProjectDetailScreen`)
+## Tabs and grouped collections
 
-Two mechanisms that don't nest:
+Project Detail uses two fixed resource-kind tabs, each with its own `ResourceBrowser` and scroll state. Project, instrument, and filtered-search collections share `resourceBrowserItems`, which emits flat `ResourceRow` entries or sticky `SectionHeader` groups from server facet buckets. Counts describe the whole filtered group, and expanding a group loads its first resource page. Load more groups and Load more resources advance independent cursors. Keep failures local to the affected group or page and retain its successful rows.
 
-1. **Tabs = resource kind.** A fixed two-tab `PrimaryTabRow` (Samples / Datasets) driving one
-   `HorizontalPager(pageCount = { 2 })`. No `ScrollableTabRow` and no per-group tab anywhere; the tab
-   count never varies with the data.
-2. **Groups = sticky sections inside one `LazyColumn`.** `groupedResourceItems` (a `LazyListScope`
-   extension in `ProjectResourceLists.kt`) emits a `stickyHeader` per group via `SectionHeader`, then
-   that group's `ResourceRow`s. `GroupBy.NONE` emits a flat `items(...)`.
+Use Name, Created, and Modified for resource ordering. Preserve server order across pages. Measurement date has no server facet, and saved Date grouping falls back to Type or Measurement. Show an offline snapshot label when browsing saved assigned project content. The Find loaded resources field explicitly searches loaded names and IDs; use global name search for discovery across the service.
 
-Each pager page (`SamplesList`/`DatasetsList`, both in `ProjectResourceLists.kt`) owns its own
-`rememberLazyListState`, `LazyColumnScrollbar`, and `ScrollToTopButton`, so the tabs scroll
-independently. Keeping list rendering here leaves `ProjectDetailScreen` a layout + state container.
-
-**Groups render in full - no row cap, no "Load more".** `CrucibleRepository.fetchProjectData` caches
-the complete lists before the screen renders, and `LazyColumn` only composes near the viewport.
-
-**`LazyColumn`'s `content: LazyListScope.() -> Unit` is not a composable slot** - only the trailing
-lambdas of `item {}`/`stickyHeader {}`/`items {}` are. That's why `groupedResourceItems` is a plain
-function, not `@Composable`: any composable state it needs (`rememberOwnerNames`, the
-`rememberSaveable` expand-state map, grouping, sorting) is resolved by the calling
-`SamplesList`/`DatasetsList` and passed in already-sorted. Grouping
-(`remember(samples, groupBy, ownerNames)`) and per-group sort (`remember(groupedByKey, sortState)`)
-stay separate `remember`s so a sort-only change doesn't redo the more expensive regrouping.
+Resource detail navigation preserves the collection sequence. Show the sequence scope and ordering, keep Previous/Next available when another cursor page exists, and distinguish a loaded-window count from a complete total. Browse related starts a new sequence; search results retain their returned order.
 
 ---
 
@@ -349,7 +331,7 @@ artifact. `TopAppBarDefaults.MediumAppBarCollapsedHeight` and `.windowInsets` ar
   resource-list load state - the entity fetch is usually warm from the list screen and independent of
   the slower samples/datasets fetch.
 - **Member count** reads `CrucibleRepository.observeProjectMembers(projectId)`, the same cache
-  `rememberOwnerNames` (OWNER group-by) uses, so opening a project fetches members once.
+  the project header uses, so opening a project fetches members once.
 - **The pin toggle lives in `actions`** so it stays reachable at any scroll position; the search icon
   was dropped, since `ResourceControlsBar` covers in-screen search. List screens still show pin
   inline per-card - don't assume every top bar needs one.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source_value="${1:-https://crucible.lbl.gov/api/v3/openapi.json}"
+source_value="${1:-https://crucible.lbl.gov/testapi-staging/openapi.json}"
 contract_file="$source_value"
 temporary_file=""
 
@@ -18,6 +18,15 @@ jq -e '
     ((.paths["/samples"].get.parameters | any(.name == "owner_orcid")) == false or (.paths["/samples"].get.parameters | any(.name == "owner_orcid" and .deprecated == true))) and
     (.paths["/samples"].get.parameters | any(.name == "anchor_mfid")) and
     (.paths["/datasets"].get.parameters | any(.name == "anchor_mfid")) and
+    ([.paths["/samples"].get, .paths["/datasets"].get, .paths["/samples/facets"].get, .paths["/datasets/facets"].get] |
+        all(.parameters | any(.name == "modification_time_gte")) and
+        all(.parameters | any(.name == "modification_time_lte")) and
+        all(.parameters | any(.name == "cursor"))) and
+    (.components.schemas.ResourceSort.enum | contains(["name", "created", "updated"])) and
+    (.components.schemas.FacetSort.enum | contains(["label", "count"])) and
+    (.components.schemas.FacetResponse.properties.next_cursor != null) and
+    (.components.schemas.FacetBucket.properties.value.anyOf | any(.type == "null")) and
+    (.paths["/.well-known/oauth-authorization-server"].get != null) and
     (.paths["/users/search"].get.parameters | any(.name == "is_service_account")) and
     (.paths["/samples/facets"].get != null) and
     (.paths["/datasets/facets"].get != null) and

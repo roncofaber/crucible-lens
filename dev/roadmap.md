@@ -4,7 +4,7 @@ The current implementation targets the Crucible V3 contract. Endpoint details be
 
 ## Implemented
 
-- Current paginated collection and search responses, stable resource references, contextual facets, activity sorting, and permission-driven create and management actions.
+- Server-ordered resource collections, lazy facet groups, creation/modification filters, contextual sibling sequences with cursor continuation, offline project snapshots, and permission-driven management actions.
 - Signed multipart dataset uploads with bounded parallel transfers, checksums, idempotent initiation, and in-memory retry checkpoints. A retry queries completed parts before transferring the remainder; checkpoints do not survive process death.
 - Browser OAuth authorization-code login with PKCE, secure token storage, serialized refresh rotation, revocation on logout, and API-key fallback.
 - Account preferences and recent-resource history synchronization, including optimistic concurrency, server recording controls, and guards against stale account writes.
@@ -14,7 +14,7 @@ The current implementation targets the Crucible V3 contract. Endpoint details be
 
 ## Deployment prerequisites
 
-Browser sign-in needs the dedicated public-client registration and verified HTTPS callback described in [platform parity](platform-parity.md#browser-sign-in-deployment). Production OAuth discovery returned HTTP 404 on 2026-11-09. The implementation is locally validated with mocked OAuth exchanges; live browser login, refresh, logout, and verified-link delivery require an enabled server and signed device builds.
+Browser sign-in needs the dedicated public-client registration and verified HTTPS callback described in [platform parity](platform-parity.md#browser-sign-in-deployment). Staging OAuth discovery returned HTTP 200 on 2026-11-10 and advertises public-client PKCE, refresh, and revocation. The implementation is locally validated with mocked OAuth exchanges; live browser login, refresh, logout, and verified-link delivery require an enabled server and signed device builds.
 
 OAuth token retention, server-backed preferences/history, and Android backup exclusions require a separate review of the published privacy policy before distribution. `PRIVACY.md` must only change with explicit approval.
 
@@ -26,4 +26,4 @@ OAuth token retention, server-backed preferences/history, and Android backup exc
 
 ## Validation
 
-Run `./scripts/verify-change.sh` for Android compilation and common host tests. Run `./scripts/check-api-contract.sh <openapi.json>` against a current API schema, `./gradlew :composeApp:compileKotlinIosSimulatorArm64` for iOS Kotlin, and `./gradlew :androidApp:assembleDebug` for an installable Android artifact. These checks do not mutate live scientific records.
+Run `./scripts/verify-change.sh` for Android compilation and common host tests. Run `./scripts/check-api-contract.sh` against staging, or pass a saved staging OpenAPI schema, `./gradlew :composeApp:compileKotlinIosSimulatorArm64` for iOS Kotlin, and `./gradlew :androidApp:assembleDebug` for an installable Android artifact. These checks do not mutate live scientific records.

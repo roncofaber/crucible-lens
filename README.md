@@ -7,11 +7,12 @@ Android + iOS app (Kotlin Multiplatform + Compose Multiplatform) for browsing, c
 ## Features
 
 - QR code scanning and manual UUID lookup
-- Search across samples, datasets, projects, and people, with scientific-metadata search, facet suggestions, visibility filters, ownership filters, and missing-field filters
+- Search across samples, datasets, projects, and people, with scientific-metadata search, facet suggestions, creation and modification ranges, visibility filters, ownership filters, and missing-field filters
 - Project browser with pinning, archiving, offline sync, combined assigned and shared resources, and member, join-request, or deletion-request management
 - Create and edit samples, datasets, projects, and instruments; upload dataset files; add colleagues to a project from search or their profile
 - Instrument browser with search, pinning, per-instrument dataset listing, and member or service-account operator management
-- Sample and dataset detail views with swipe-based sibling navigation, interactive lineage graph sheet, access management, and deletion requests
+- Resource collections with server ordering and facet groups that load on expansion, plus sibling navigation that retains the originating list and loads further pages
+- Sample and dataset detail views with an interactive lineage graph sheet, access management, and deletion requests
 - Dataset thumbnail viewing and editing plus scientific metadata viewing and editing
 - Capability-gated service-account administration for authorized platform administrators
 - Parent/child relationship navigation and Crucible Web integration
@@ -47,7 +48,7 @@ Every tagged version is also published on the [Releases](../../releases) page. I
 5. Run on a device or emulator (API 26+)
 6. On first launch, go to **Settings > Account** and sign in with the browser or enter your API key
 
-Browser sign-in requires a registered public client and verified callback links on the server. See [deployment requirements](dev/platform-parity.md#browser-sign-in-deployment). The production discovery endpoint returned HTTP 404 when checked on 2026-11-09; use an API key until OAuth is deployed there.
+Browser sign-in requires a registered public client and verified callback links on the server. See [deployment requirements](dev/platform-parity.md#browser-sign-in-deployment). Staging is the reference for the upcoming API release; its discovery endpoint advertises public-client PKCE, refresh, and revocation. Use an API key on servers where browser sign-in is not configured.
 
 iOS builds require Xcode on macOS - see `dev/platform-parity.md`.
 

@@ -15,6 +15,8 @@ import crucible.lens.ui.common.AppTopBar
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.rememberScrollState
@@ -29,13 +31,11 @@ import crucible.lens.ui.common.SpatialDefaultSizeSpring
 import crucible.lens.ui.common.SpatialFastSizeSpring
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import crucible.lens.data.api.ApiClient
@@ -47,14 +47,10 @@ import crucible.lens.data.model.Dataset
 import crucible.lens.data.model.DeletionRequestRead
 import crucible.lens.data.model.DeletionReviewDecision
 import crucible.lens.data.model.Sample
-import crucible.lens.data.model.Thumbnail
 import crucible.lens.data.model.ThumbnailUpdateRequest
-import crucible.lens.data.model.creationTimeOrEmpty
-import crucible.lens.data.model.modificationTimeOrEmpty
 import crucible.lens.data.model.resolvedProjectId
 import crucible.lens.data.util.SortField
 import crucible.lens.data.util.SortState
-import crucible.lens.data.util.applySortState
 import crucible.lens.ui.common.AppScaffold
 import crucible.lens.ui.common.DeletionReviewDialog
 import crucible.lens.ui.common.OpenInWebMenuItem
@@ -67,6 +63,7 @@ import crucible.lens.ui.common.ScrollToTopButton
 import crucible.lens.ui.common.formatDeletionBlockingSummary
 import crucible.lens.ui.common.formatDeletionPreviewSummary
 import crucible.lens.ui.detail.components.*
+import org.koin.compose.viewmodel.koinViewModel
 import org.koin.compose.koinInject
 
 private data class UnlinkRequest(val name: String, val otherUuid: String, val action: suspend () -> ApiResult<Unit>)
@@ -78,6 +75,7 @@ fun ResourceDetailScreen(
     modifier: Modifier = Modifier,
     isRefreshing: Boolean = false,
     siblingGroupBy: String? = null,
+    sequenceId: String? = null,
     onBack: () -> Unit,
     onNavigateToResource: (String) -> Unit,
     onNavigateToProject: (String) -> Unit,
@@ -113,62 +111,22 @@ fun ResourceDetailScreen(
     var showQrDialog by remember { mutableStateOf(false) }
     var siblingOrganizeMenuExpanded by remember { mutableStateOf(false) }
     var activeSiblingGroupBy by rememberSaveable { mutableStateOf(siblingGroupBy) }
-    var siblingSortField by rememberSaveable { mutableStateOf(SortField.NAME) }
-    var siblingSortAscending by rememberSaveable { mutableStateOf(true) }
-
     val resource by repository.observeResource(uuid)
         .collectAsStateWithLifecycle(initialValue = repository.getCachedResource(uuid))
-
-    var siblingList by remember { mutableStateOf<List<CrucibleResource>>(emptyList()) }
-    var siblingsResolved by remember { mutableStateOf(false) }
-
-    val currentProjectId = resource.let { r ->
-        when (r) {
-            is Sample -> r.resolvedProjectId
-            is Dataset -> r.resolvedProjectId
-            null -> null
-        }
+    val sequenceViewModel: ResourceSequenceViewModel = koinViewModel(key = "sequence:$uuid")
+    val sequenceState by sequenceViewModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(uuid, resource != null, sequenceId) {
+        resource?.let { sequenceViewModel.open(it, sequenceId, siblingGroupBy) }
     }
-
-    LaunchedEffect(uuid, currentProjectId, activeSiblingGroupBy) {
-        val r = resource
-        if (r == null) return@LaunchedEffect
-        siblingsResolved = false
-        siblingList = listOf(r)
-        try {
-            siblingList = repository.fetchSiblings(r, activeSiblingGroupBy)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            siblingList = listOf(r)
-        } finally {
-            siblingsResolved = true
-        }
-    }
-
-    val sortedSiblingList = remember(siblingList, siblingSortField, siblingSortAscending) {
-        siblingList.applySortState(
-            SortState(siblingSortField, ascending = siblingSortAscending),
-            name = { name },
-            mfid = { uniqueId },
-            date = { creationTimeOrEmpty() },
-            activity = { modificationTimeOrEmpty() }
-        )
-    }
-
-    val siblingIndex = remember(sortedSiblingList, uuid) {
-        sortedSiblingList.indexOfFirst { it.uniqueId == uuid }
-    }
-
-    val pagerState = rememberPagerState(
-        initialPage = siblingIndex.coerceAtLeast(0),
-        pageCount = { sortedSiblingList.size.coerceAtLeast(1) }
-    )
-
-    LaunchedEffect(siblingIndex, siblingsResolved) {
-        if (siblingsResolved && siblingIndex > 0 && pagerState.currentPage != siblingIndex) {
-            pagerState.scrollToPage(siblingIndex)
-        }
+    val sortedSiblingList = sequenceState.sequence?.page?.items ?: listOfNotNull(resource)
+    val siblingsResolved = !sequenceState.loading
+    val siblingSort = sequenceState.sequence?.spec?.sortState ?: SortState(SortField.DATE, false)
+    val siblingSortField = siblingSort.field
+    val siblingSortAscending = siblingSort.ascending
+    val siblingIndex = sortedSiblingList.indexOfFirst { it.uniqueId == (sequenceState.focusMfid ?: uuid) }
+    val pagerState = rememberPagerState(initialPage = siblingIndex.coerceAtLeast(0), pageCount = { sortedSiblingList.size.coerceAtLeast(1) })
+    LaunchedEffect(sequenceState.revision) {
+        if (siblingIndex >= 0) pagerState.scrollToPage(siblingIndex)
     }
 
     val currentPageUuid = sortedSiblingList.getOrNull(pagerState.currentPage)?.uniqueId ?: uuid
@@ -265,27 +223,8 @@ fun ResourceDetailScreen(
                     IconButton(onClick = onHome) {
                         AppIcon(AppIcons.Home)
                     }
-                    // Sibling order/group — only when the resource belongs to a project.
-                    // Order changes are purely local (re-sorts the already-fetched sibling
-                    // list); group changes trigger a real re-fetch since they can change
-                    // which resources are siblings at all — both live in one dropdown since
-                    // they're the same category of decision ("how are siblings organized").
-                    //
-                    // Deliberately reads from sortedSiblingList (already resolved, no network
-                    // wait) rather than currentDisplayResource (the fully link-enriched fetch,
-                    // lazily loaded for a ±10-page window and subject to LRU cache eviction) —
-                    // this button only needs the resource's type and projectId, both already
-                    // present on the un-enriched sibling entry. Gating it on the enriched
-                    // fetch made it flicker in and out while swiping/scrolling, since eviction
-                    // or the enrichment window could momentarily make currentDisplayResource
-                    // null for a page the user was already looking at.
-                    val organizeResource = sortedSiblingList.getOrNull(pagerState.currentPage)
-                    val organizeProjectId = when (organizeResource) {
-                        is Sample -> organizeResource.resolvedProjectId
-                        is Dataset -> organizeResource.resolvedProjectId
-                        null -> null
-                    }
-                    if (organizeResource != null && organizeProjectId != null) {
+                    val organizeResource = currentDisplayResource ?: sortedSiblingList.getOrNull(pagerState.currentPage)
+                    if (organizeResource != null) {
                         Box {
                             IconButton(onClick = { siblingOrganizeMenuExpanded = true }) {
                                 AppIcon(AppIcons.Sort)
@@ -295,10 +234,10 @@ fun ResourceDetailScreen(
                                 onDismissRequest = { siblingOrganizeMenuExpanded = false }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Order by", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                    text = { Text(if (sequenceState.sequence?.fixedResults == true) "Search result order" else "Order by", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                     onClick = {}, enabled = false
                                 )
-                                SortField.entries.forEach { field ->
+                                listOf(SortField.NAME, SortField.DATE, SortField.ACTIVITY).filter { sequenceState.sequence?.fixedResults != true }.forEach { field ->
                                     val isSelected = siblingSortField == field
                                     DropdownMenuItem(
                                         text = { Text(field.label) },
@@ -310,27 +249,22 @@ fun ResourceDetailScreen(
                                             { Text(if (siblingSortAscending) "↑" else "↓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
                                         } else null,
                                         onClick = {
-                                            if (isSelected) {
-                                                siblingSortAscending = !siblingSortAscending
-                                            } else {
-                                                siblingSortField = field
-                                                siblingSortAscending = field == SortField.NAME || field == SortField.MFID
-                                            }
+                                            sequenceViewModel.reorder(SortState(field, if (isSelected) !siblingSortAscending else field == SortField.NAME), organizeResource)
                                             siblingOrganizeMenuExpanded = false
                                         }
                                     )
                                 }
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                 DropdownMenuItem(
-                                    text = { Text("Group by", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                    text = { Text("Browse related", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                     onClick = {}, enabled = false
                                 )
                                 val groupOptions: List<Pair<String, String>> = when (organizeResource) {
-                                    is Sample  -> listOf("TYPE" to "Type", "DATE" to "Date", "OWNER" to "Owner")
+                                    is Sample  -> listOf("NONE" to if (organizeResource.resolvedProjectId != null) "Same project" else "All samples", "TYPE" to "Type", "OWNER" to "Owner")
                                     is Dataset -> listOf(
                                         "MEASUREMENT" to "Measurement",
                                         "INSTRUMENT"  to "Instrument",
-                                        "DATE"        to "Date",
+                                        "NONE"        to if (organizeResource.resolvedProjectId != null) "Same project" else "All datasets",
                                         "FORMAT"      to "Format",
                                         "SESSION"     to "Session",
                                         "OWNER"       to "Owner"
@@ -346,7 +280,7 @@ fun ResourceDetailScreen(
                                             if (effectiveGroup == value) AppIcon(AppIcons.Check, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                                             else Spacer(modifier = Modifier.size(18.dp))
                                         },
-                                        onClick = { activeSiblingGroupBy = value; siblingOrganizeMenuExpanded = false }
+                                        onClick = { activeSiblingGroupBy = value; sequenceViewModel.regroup(value, organizeResource); siblingOrganizeMenuExpanded = false }
                                     )
                                 }
                             }
@@ -473,7 +407,8 @@ fun ResourceDetailScreen(
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
-                    userScrollEnabled = true
+                    key = { sortedSiblingList.getOrNull(it)?.uniqueId ?: uuid },
+                    userScrollEnabled = !sequenceState.loading
                 ) { pageIndex ->
                     if (pageIndex >= sortedSiblingList.size) return@HorizontalPager
                     val pageResource = sortedSiblingList[pageIndex]
@@ -514,23 +449,34 @@ fun ResourceDetailScreen(
                                     .verticalScroll(scrollState)
                                     .padding(16.dp)
                             ) {
-                                val hasPrev = pageIndex > 0 && siblingsResolved
-                                val hasNext = pageIndex < sortedSiblingList.size - 1 && siblingsResolved
+                                val hasPrev = (pageIndex > 0 || sequenceState.sequence?.previousCursor != null) && siblingsResolved
+                                val hasNext = (pageIndex < sortedSiblingList.size - 1 || sequenceState.sequence?.page?.nextCursor != null) && siblingsResolved
+
+                                sequenceState.sequence?.let {
+                                    Text(it.label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(bottom = 8.dp))
+                                }
 
                                 Box(modifier = Modifier.padding(bottom = 16.dp)) {
                                     BasicInfoCard(
                                         resource = displayResource ?: pageResource,
                                         onPrev = if (hasPrev) {
-                                            { scope.launch { pagerState.animateScrollToPage(pageIndex - 1) } }
+                                            { if (pageIndex > 0) scope.launch { pagerState.animateScrollToPage(pageIndex - 1) } else sequenceViewModel.loadMore(false, pageUuid) }
                                         } else null,
                                         onNext = if (hasNext) {
-                                            { scope.launch { pagerState.animateScrollToPage(pageIndex + 1) } }
+                                            { if (pageIndex < sortedSiblingList.lastIndex) scope.launch { pagerState.animateScrollToPage(pageIndex + 1) } else sequenceViewModel.loadMore(true, pageUuid) }
                                         } else null,
                                         currentIndex = pageIndex,
                                         totalCount = sortedSiblingList.size,
-                                        siblingsResolved = siblingsResolved
+                                        siblingsResolved = siblingsResolved,
+                                        hasMoreSiblings = sequenceState.sequence?.let { it.previousCursor != null || it.page.nextCursor != null } == true
                                     )
                                 }
+
+                                if (sequenceState.error != null) {
+                                    Text(sequenceState.error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
+                                    TextButton(onClick = sequenceViewModel::retry) { Text("Retry sequence") }
+                                }
+                                if (sequenceState.sequence?.offline == true) Text("Offline project sequence", modifier = Modifier.padding(horizontal = 16.dp))
 
                                 val resolved = displayResource ?: pageResource
 

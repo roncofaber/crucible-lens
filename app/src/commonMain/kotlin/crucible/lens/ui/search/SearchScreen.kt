@@ -42,6 +42,14 @@ import crucible.lens.ui.common.UserResultItem
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import crucible.lens.data.api.*
+import crucible.lens.ui.common.FacetSuggestionsViewModel
+import crucible.lens.ui.common.toSampleCollectionQuery
+import crucible.lens.ui.common.toDatasetCollectionQuery
+import crucible.lens.data.repository.ResourceSequences
+import crucible.lens.data.repository.ResourceSequence
+import crucible.lens.data.model.Sample
+import crucible.lens.data.model.Dataset
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -62,7 +70,8 @@ fun SearchScreen(
     onUserClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     userOrcid: String? = null,
-    graphExplorerUrl: String = ""
+    graphExplorerUrl: String = "",
+    onCollectionResourceClick: (String, String?) -> Unit = { id, _ -> onResourceClick(id) }
 ) {
     val viewModel: SearchViewModel = koinViewModel()
     val searchState by viewModel.state.collectAsStateWithLifecycle()
@@ -81,6 +90,10 @@ fun SearchScreen(
     var datasetsExpanded by rememberSaveable { mutableStateOf(true) }
     var usersExpanded by rememberSaveable { mutableStateOf(true) }
 
+    val facets: FacetSuggestionsViewModel = koinViewModel(key = "search-facets")
+    val facetState by facets.state.collectAsStateWithLifecycle()
+    val sequences = koinInject<ResourceSequences>()
+    fun facetSpecs(filters: SearchFilters) = listOf(CollectionSpec(ResourceKind.Sample, samples = filters.toSampleCollectionQuery()), CollectionSpec(ResourceKind.Dataset, datasets = filters.toDatasetCollectionQuery()))
     val activeFilters = searchState.filters
     val isFilterLoading = searchState.isLoading && activeFilters.isActive && !metadataMode
     var showFilterSheet by remember { mutableStateOf(false) }
@@ -156,6 +169,13 @@ fun SearchScreen(
     val visibleProjectResults = if (selectedCategory == null || selectedCategory == SearchResultCategory.Projects) projectResults else emptyList()
     val visibleSampleResults = if (selectedCategory == null || selectedCategory == SearchResultCategory.Samples) sampleResults else emptyList()
     val visibleDatasetResults = if (selectedCategory == null || selectedCategory == SearchResultCategory.Datasets) datasetResults else emptyList()
+    fun openResult(result: ResourceSearchResult, results: List<ResourceSearchResult>, kind: ResourceKind) {
+        val items = results.map { item ->
+            if (kind == ResourceKind.Sample) Sample(uniqueId = item.uniqueId, sampleName = item.name, projectId = item.projectId)
+            else Dataset(uniqueId = item.uniqueId, datasetName = item.name, projectId = item.projectId)
+        }
+        onCollectionResourceClick(result.uniqueId, sequences.start(ResourceSequence(CollectionSpec(kind), ResourcePage(items), fixedResults = true)))
+    }
     val hasVisibleResults = visibleUserResults.isNotEmpty() || visibleProjectResults.isNotEmpty() ||
         visibleSampleResults.isNotEmpty() || visibleDatasetResults.isNotEmpty()
 
@@ -198,7 +218,7 @@ fun SearchScreen(
                                     if (activeFilters.isActive) Badge { Text(activeFilters.activeCount.toString()) }
                                 }) {
                                     IconButton(onClick = {
-                                        viewModel.loadFacetSuggestions()
+                                        facets.load(facetSpecs(activeFilters))
                                         showFilterSheet = true
                                     }) {
                                         AppIcon(AppIcons.Filter)
@@ -297,6 +317,10 @@ fun SearchScreen(
                                 defaultIcon = AppIcons.Search,
                                 isFiltered = false,
                                 emptyMessage = "Type at least 3 characters to search samples, datasets, projects, and people"
+                            )
+                            filtersActive && !metadataMode -> FilteredResourceSearch(
+                                if (showMineOnly) activeFilters.copy(ownedByMe = true, ownerId = "") else activeFilters,
+                                query, graphExplorerUrl, onCollectionResourceClick
                             )
                             isSearchLoading -> Column(modifier = Modifier.fillMaxSize()) {
                                 // First row previews People's avatar-leading shape - it renders
@@ -430,7 +454,7 @@ fun SearchScreen(
                                             projectId = result.projectId,
                                             resourceType = result.resourceType ?: "sample",
                                             showDivider = index > 0
-                                        ) { onResourceClick(result.uniqueId) }
+                                        ) { openResult(result, visibleSampleResults, ResourceKind.Sample) }
                                     }
                                 }
 
@@ -458,7 +482,7 @@ fun SearchScreen(
                                             projectId = result.projectId,
                                             resourceType = result.resourceType ?: "dataset",
                                             showDivider = index > 0
-                                        ) { onResourceClick(result.uniqueId) }
+                                        ) { openResult(result, visibleDatasetResults, ResourceKind.Dataset) }
                                     }
                                 }
                             }
@@ -473,10 +497,13 @@ fun SearchScreen(
     if (showFilterSheet) {
         FilterSheet(
             filters = activeFilters,
-            suggestions = searchState.facetSuggestions,
-            suggestionsError = searchState.facetError,
-            onRetrySuggestions = { viewModel.loadFacetSuggestions(forceRefresh = true) },
-            onFiltersChanged = { viewModel.loadFacetSuggestions(filters = it) },
+            suggestions = facetState.suggestions,
+            suggestionsLoading = facetState.loading,
+            hasMoreSuggestions = facetState.hasMore,
+            onMoreSuggestions = facets::loadMore,
+            suggestionsError = facetState.error,
+            onRetrySuggestions = facets::retry,
+            onFiltersChanged = { facets.load(facetSpecs(it)) },
             onApply = viewModel::setFilters,
             onDismiss = { showFilterSheet = false }
         )

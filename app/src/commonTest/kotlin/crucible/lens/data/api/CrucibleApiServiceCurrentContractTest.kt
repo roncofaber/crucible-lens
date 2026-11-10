@@ -91,27 +91,6 @@ class CrucibleApiServiceCurrentContractTest {
     }
 
     @Test
-    fun siblingPagesUseAnchoredExplicitOrdering() = runTest {
-        val parameters = mutableListOf<Map<String, String>>()
-        val engine = MockEngine { request ->
-            parameters += request.url.parameters.entries().associate { it.key to it.value.single() }
-            respond("""{"limit":40,"next_cursor":null,"items":[]}""", HttpStatusCode.OK, jsonHeaders())
-        }
-        val service = apiClient(engine).service
-
-        service.getSampleSiblingPage(SampleSiblingQuery("sample-mfid", "project-id", PageDirection.Ascending, sampleType = "powder"))
-        service.getDatasetSiblingPage(DatasetSiblingQuery("dataset-mfid", "project-id", PageDirection.Descending, measurement = "XAS"))
-
-        assertEquals("sample-mfid", parameters[0]["anchor_mfid"])
-        assertEquals("name", parameters[0]["sort"])
-        assertEquals("asc", parameters[0]["direction"])
-        assertEquals("powder", parameters[0]["sample_type"])
-        assertEquals("dataset-mfid", parameters[1]["anchor_mfid"])
-        assertEquals("desc", parameters[1]["direction"])
-        assertEquals("XAS", parameters[1]["measurement"])
-    }
-
-    @Test
     fun serviceAccountAdministrationUsesDedicatedRoutes() = runTest {
         val requests = mutableListOf<Pair<HttpMethod, String>>()
         val engine = MockEngine { request ->
@@ -255,20 +234,13 @@ class CrucibleApiServiceCurrentContractTest {
     }
 
     @Test
-    fun normalizeFacetBucketsDeduplicatesAndSumsCounts() {
-        val normalized = normalizeFacetBuckets(
-            listOf(
-                FacetBucket(value = "XRD", label = "", count = 3),
-                FacetBucket(value = " XRD ", label = "X-Ray Diffraction", secondaryLabel = "ALS", count = 5),
-                FacetBucket(value = "AFM", label = "AFM", count = 2),
-                FacetBucket(value = "   ", label = "blank", count = 9)
-            )
-        )
-
-        assertEquals(listOf("AFM", "XRD"), normalized.map { it.value })
-        assertEquals(listOf(2, 8), normalized.map { it.count })
-        assertEquals("X-Ray Diffraction", normalized[1].displayLabel)
-        assertEquals("ALS", normalized[1].secondaryLabel)
+    fun facetNormalizationPreservesWireValuesNullBucketsAndServerOrder() {
+        val normalized = normalizeFacetBuckets(listOf(
+            FacetBucket(value = "XRD", count = 3), FacetBucket(value = " XRD ", count = 5),
+            FacetBucket(value = null, count = 4), FacetBucket(value = "XRD", count = 2)
+        ))
+        assertEquals(listOf("XRD", " XRD ", null), normalized.map { it.value })
+        assertEquals(listOf(5, 5, 4), normalized.map { it.count })
     }
 
     @Test
@@ -376,7 +348,7 @@ class CrucibleApiServiceCurrentContractTest {
         service.getFilteredDatasets(
             DatasetCollectionQuery(
                 resource = ResourceCollectionQuery(
-                    sort = "updated",
+                    sort = ResourceSort.Modified,
                     direction = PageDirection.Ascending
                 ),
                 instrumentMfid = "inst-1",

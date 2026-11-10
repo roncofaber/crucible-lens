@@ -735,7 +735,8 @@ fun NavGraph(
             route = Screen.Detail.route,
             arguments = listOf(
                 navArgument("mfid") { type = NavType.StringType },
-                navArgument("groupBy") { type = NavType.StringType; nullable = true; defaultValue = null }
+                navArgument("groupBy") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("sequence") { type = NavType.StringType; nullable = true; defaultValue = null }
             )
             // Uses all default transitions - even sibling navigation
         ) { backStackEntry ->
@@ -812,6 +813,7 @@ fun NavGraph(
                         isRefreshing = state.isRefreshing,
                         graphExplorerUrl = graphExplorerUrl,
                         siblingGroupBy = siblingGroupBy,
+                        sequenceId = backStackEntry.savedStateHandle.get<String>("sequence"),
                         onSaveToHistory = { uuid, name, resourceType, projectId ->
                             scope.launch {
                                 prefs.saveLastVisitedResource(uuid, name)
@@ -1070,8 +1072,8 @@ fun NavGraph(
                 graphExplorerUrl = graphExplorerUrl,
                 onBack = navigateBack,
                 onHome = navigateHome,
-                onResourceClick = { mfid, groupBy ->
-                    navController.navigate(Screen.Detail.createRoute(mfid, groupBy))
+                onResourceClick = { mfid, sequence ->
+                    navController.navigate(Screen.Detail.createRoute(mfid, sequence = sequence))
                 },
                 isPinned = projectMfid in pinnedProjects,
                 onTogglePin = { togglePinnedProject(projectMfid) },
@@ -1196,8 +1198,8 @@ fun NavGraph(
                 onTogglePin = { togglePinnedInstrument(instrumentId) },
                 onBack = navigateBack,
                 onHome = navigateHome,
-                onDatasetClick = { mfid ->
-                    navController.navigate(Screen.Detail.createRoute(mfid))
+                onDatasetClick = { mfid, sequence ->
+                    navController.navigate(Screen.Detail.createRoute(mfid, sequence = sequence))
                 },
                 onManageInstrument = {
                     navController.navigate(Screen.ManageInstrument.createRoute(instrumentId))
@@ -1379,6 +1381,9 @@ fun NavGraph(
                 onHome = navigateHome,
                 onResourceClick = { uuid ->
                     navController.navigate(Screen.Detail.createRoute(uuid))
+                },
+                onCollectionResourceClick = { uuid, sequence ->
+                    navController.navigate(Screen.Detail.createRoute(uuid, sequence = sequence))
                 },
                 onProjectClick = navigateToProject,
                 onUserClick = { identifier ->

@@ -24,6 +24,7 @@ import crucible.lens.data.api.SampleCollectionQuery
 import crucible.lens.data.model.FacetBucket
 import crucible.lens.data.model.User
 import crucible.lens.data.util.SortState
+import crucible.lens.data.util.isMfidReference
 import crucible.lens.data.util.toUtcQueryTimestamp
 import crucible.lens.data.util.userDisplayName
 import org.koin.compose.koinInject
@@ -34,12 +35,15 @@ data class SearchFilters(
     val ownerUsername: String = "",
     val createdAfter: String = "",
     val createdBefore: String = "",
+    val modifiedAfter: String = "",
+    val modifiedBefore: String = "",
     val visibility: ResourceVisibility? = null,
     val ownedByMe: Boolean = false,
     val projectMissing: Boolean = false,
     // Dataset-specific
     val measurement: String = "",
     val instrumentName: String = "",
+    val instrumentMfid: String = "",
     val dataFormat: String = "",
     val sessionName: String = "",
     val keyword: String = "",
@@ -54,8 +58,8 @@ data class SearchFilters(
 ) {
     val isActive: Boolean get() = activeCount > 0
     val activeCount: Int get() = listOf(
-        projectId, ownerId, createdAfter, createdBefore,
-        measurement, instrumentName, dataFormat, sessionName, keyword, dataType, sampleType
+        projectId, ownerId, createdAfter, createdBefore, modifiedAfter, modifiedBefore,
+        measurement, instrumentMfid.ifBlank { instrumentName }, dataFormat, sessionName, keyword, dataType, sampleType
     ).count { it.isNotBlank() } + listOf(
         ownedByMe, projectMissing, measurementMissing, instrumentMissing,
         dataFormatMissing, sessionNameMissing, sampleTypeMissing
@@ -70,14 +74,17 @@ fun SearchFilters.toResourceCollectionQuery(sortState: SortState? = null): Resou
         else -> null
     }
     return ResourceCollectionQuery(
-        projectId = projectId.ifBlank { null },
+        projectId = projectId.takeIf { it.isNotBlank() && !isMfidReference(it) },
+        projectMfid = projectId.takeIf(::isMfidReference),
         ownerId = ownerId.ifBlank { null },
         creationTimeGte = toUtcQueryTimestamp(createdAfter),
         creationTimeLte = toUtcQueryTimestamp(createdBefore),
+        modificationTimeGte = toUtcQueryTimestamp(modifiedAfter),
+        modificationTimeLte = toUtcQueryTimestamp(modifiedBefore),
         visibility = visibility,
         affiliation = ResourceAffiliation.Owner.takeIf { ownedByMe },
         projectMfidIsNull = projectMissing.takeIf { it },
-        sort = serverSort?.first,
+        sort = serverSort?.first?.let { value -> crucible.lens.data.api.ResourceSort.entries.first { it.apiValue == value } },
         direction = direction
     )
 }
@@ -88,14 +95,14 @@ fun SearchFilters.toDatasetCollectionQuery(
 ): DatasetCollectionQuery = DatasetCollectionQuery(
     resource = toResourceCollectionQuery(sortState),
     measurement = measurement.ifBlank { null },
-    instrumentMfid = instrumentMfid?.ifBlank { null },
-    instrumentName = if (instrumentMfid.isNullOrBlank()) instrumentName.ifBlank { null } else null,
+    instrumentMfid = instrumentMfid?.ifBlank { null } ?: this.instrumentMfid.ifBlank { null },
+    instrumentName = if (instrumentMfid.isNullOrBlank() && this.instrumentMfid.isBlank()) instrumentName.ifBlank { null } else null,
     dataFormat = dataFormat.ifBlank { null },
     sessionName = sessionName.ifBlank { null },
     keyword = keyword.ifBlank { null },
     dataType = dataType.ifBlank { null },
     measurementIsNull = measurementMissing.takeIf { it },
-    instrumentMfidIsNull = if (instrumentMfid.isNullOrBlank()) instrumentMissing.takeIf { it } else null,
+    instrumentMfidIsNull = if (instrumentMfid.isNullOrBlank() && this.instrumentMfid.isBlank()) instrumentMissing.takeIf { it } else null,
     dataFormatIsNull = dataFormatMissing.takeIf { it },
     sessionNameIsNull = sessionNameMissing.takeIf { it }
 )
@@ -128,6 +135,9 @@ fun FilterSheet(
     datasetOnly: Boolean = false,
     hideProjectFilter: Boolean = false,
     hideInstrumentFilter: Boolean = false,
+    hasMoreSuggestions: Boolean = false,
+    suggestionsLoading: Boolean = false,
+    onMoreSuggestions: () -> Unit = {},
     onApply: (SearchFilters) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -237,6 +247,11 @@ fun FilterSheet(
                 ) { Text("Clear") }
             }
 
+            DateTimePickerField(value = local.modifiedAfter, onValueChange = { local = local.copy(modifiedAfter = it) }, label = "Modified after", modifier = Modifier.fillMaxWidth())
+            if (local.modifiedAfter.isNotBlank()) TextButton(onClick = { local = local.copy(modifiedAfter = "") }) { Text("Clear modified after") }
+            DateTimePickerField(value = local.modifiedBefore, onValueChange = { local = local.copy(modifiedBefore = it) }, label = "Modified before", modifier = Modifier.fillMaxWidth())
+            if (local.modifiedBefore.isNotBlank()) TextButton(onClick = { local = local.copy(modifiedBefore = "") }) { Text("Clear modified before") }
+
             HorizontalDivider()
 
             // ── Datasets ──────────────────────────────────────────────────────
@@ -257,6 +272,7 @@ fun FilterSheet(
                 InstrumentPickerField(
                     value = local.instrumentName,
                     onValueChange = { local = local.copy(instrumentName = it, instrumentMissing = false) },
+                    onInstrumentSelected = { local = local.copy(instrumentMfid = it?.uniqueId.orEmpty()) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (local.instrumentName.isBlank() && suggestions.instruments.isNotEmpty()) {
@@ -276,7 +292,7 @@ fun FilterSheet(
                                     ?: bucket.displayLabel
                                 SuggestionChip(
                                     onClick = {
-                                        local = local.copy(instrumentName = targetName, instrumentMissing = false)
+                                        local = local.copy(instrumentName = targetName, instrumentMfid = bucket.value.orEmpty(), instrumentMissing = false)
                                     },
                                     label = {
                                         Text(
@@ -290,7 +306,7 @@ fun FilterSheet(
                     }
                 }
                 MissingValueFilter("No registered instrument", local.instrumentMissing) {
-                    local = local.copy(instrumentMissing = it, instrumentName = if (it) "" else local.instrumentName)
+                    local = local.copy(instrumentMissing = it, instrumentName = if (it) "" else local.instrumentName, instrumentMfid = if (it) "" else local.instrumentMfid)
                 }
             }
             FacetSuggestionField(
@@ -363,6 +379,11 @@ fun FilterSheet(
                 }
             }
 
+            if (hasMoreSuggestions || suggestionsLoading) {
+                TextButton(onClick = onMoreSuggestions, enabled = !suggestionsLoading) {
+                    Text(if (suggestionsLoading) "Loading filter values…" else "Load more filter values")
+                }
+            }
             if (suggestionsError != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(

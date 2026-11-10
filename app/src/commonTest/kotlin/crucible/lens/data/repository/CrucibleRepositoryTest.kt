@@ -358,22 +358,4 @@ class CrucibleRepositoryTest {
         assertNull(repository.getCachedMyJoinRequests())
     }
 
-    @Test
-    fun fetchSiblingsReturnsSingleItemListWhenResourceHasNoProjectId() = runTest {
-        val repository = CrucibleRepository(ApiClient())
-        val sample = Sample(uniqueId = "s1", sampleName = "Sample 1", projectId = null)
-        val result = repository.fetchSiblings(sample, groupBy = null)
-        assertEquals(listOf(sample), result)
-    }
-
-    @Test
-    fun fetchSiblingsFallsBackToSingleItemWhenNetworkUnavailable() = runTest {
-        val repository = CrucibleRepository(ApiClient())
-        val sample = Sample(uniqueId = "s1", sampleName = "A", projectId = "p1", sampleType = "TypeX")
-        // No project cache populated and no real network in this JVM unit test — getFilteredSamples
-        // will throw or return an error; fetchSiblings must not propagate that as a crash, and must
-        // still return a list containing at least the resource itself.
-        val result = repository.fetchSiblings(sample, groupBy = null)
-        assertEquals(true, result.any { it.uniqueId == "s1" })
-    }
 }

@@ -3,11 +3,6 @@ package crucible.lens.data.repository
 import crucible.lens.data.api.ApiClient
 import crucible.lens.data.api.ApiResult
 import crucible.lens.data.api.DatasetCollectionQuery
-import crucible.lens.data.api.DatasetSiblingQuery
-import crucible.lens.data.api.PageDirection
-import crucible.lens.data.api.ResourceCollectionQuery
-import crucible.lens.data.api.SampleCollectionQuery
-import crucible.lens.data.api.SampleSiblingQuery
 import crucible.lens.data.cache.CachedProjectContent
 import crucible.lens.data.cache.CacheEpoch
 import crucible.lens.data.cache.ObservableCache
@@ -37,11 +32,6 @@ import crucible.lens.data.model.ResourceGraphResponse
 import crucible.lens.data.model.Sample
 import crucible.lens.data.model.Thumbnail
 import crucible.lens.data.model.User
-import crucible.lens.data.model.creationTimeOrEmpty
-import crucible.lens.data.model.resolvedInstrumentId
-import crucible.lens.data.model.resolvedInstrumentName
-import crucible.lens.data.model.resolvedInstrumentReference
-import crucible.lens.data.model.resolvedProjectId
 import crucible.lens.data.preferences.AppPreferences
 import crucible.lens.data.preferences.buildArchivedProjectsPatch
 import crucible.lens.data.preferences.buildLensInstrumentsPatch
@@ -50,10 +40,8 @@ import crucible.lens.data.preferences.buildRecordRecentResourcesPatch
 import crucible.lens.data.preferences.parseSyncedAccountPreferences
 import crucible.lens.data.preferences.toHistoryItem
 import crucible.lens.data.sync.SingleFlight
-import crucible.lens.data.util.SortState
 import crucible.lens.data.util.accessGrantComparator
 import crucible.lens.data.util.accessGrantMutationTarget
-import crucible.lens.data.util.applySortState
 import crucible.lens.data.util.isMfidReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +49,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -118,6 +107,10 @@ class CrucibleRepository(
 ) {
     private val api get() = apiClient.service
     private val cacheEpoch = CacheEpoch()
+    private val _collectionEpoch = MutableStateFlow(0L)
+    val collectionEpoch: Flow<Long> = _collectionEpoch
+    private val _collectionRevision = MutableStateFlow(0L)
+    val collectionRevision = _collectionRevision.asStateFlow()
     private val activeCacheScope = MutableStateFlow<RepositoryCacheScope?>(null)
 
     private val projectFetchMutexes = mutableMapOf<String, Mutex>()
@@ -203,12 +196,14 @@ class CrucibleRepository(
     fun cacheResource(uuid: String, resource: CrucibleResource, epoch: Long = cacheEpoch.capture()) {
         if (!cacheEpoch.isCurrent(epoch)) return
         resourceObservableCache.put(uuid, preserveResourceDetailFields(resourceObservableCache.peek(uuid), resource))
+        _collectionRevision.update { it + 1 }
     }
 
     /** Evicts a single resource, forcing the next fetch to hit the network. */
     fun invalidateResource(uuid: String) {
         resourceObservableCache.invalidate(uuid)
         resourceGraphObservableCache.invalidate(uuid)
+        _collectionRevision.update { it + 1 }
     }
 
     suspend fun fetchResourceGraph(
@@ -342,6 +337,7 @@ class CrucibleRepository(
             null -> null
         }
         if (updated != null) resourceObservableCache.put(resourceMfid, updated)
+        _collectionRevision.update { it + 1 }
     }
 
     /** Age of the cached entry in milliseconds, or null if absent/expired. */
@@ -505,9 +501,6 @@ class CrucibleRepository(
 
     fun invalidateProject(projectId: String) = projectObservableCache.invalidate(projectId)
 
-    // Per-project member list — fetched alongside the project itself (see ProjectDetailScreen's
-    // load effect) so both the collapsing header's member count and owner-groupby name resolution
-    // (rememberOwnerNames) share one cached fetch instead of hitting GET /projects/{id}/users twice.
     private val projectMembersObservableCache = ObservableCache<String, List<User>>(
         ttlMillis = 10 * 60 * 1000L,
         maxSize = 50
@@ -981,6 +974,7 @@ class CrucibleRepository(
         persistedProjectData.update { data ->
             data.filterValues { it.projectMfid != projectId && it.projectSlug != projectId }
         }
+        _collectionRevision.update { it + 1 }
     }
 
     private val instrumentDatasetsObservableCache = ObservableCache<String, InstrumentDatasetPage>(
@@ -1019,8 +1013,10 @@ class CrucibleRepository(
     fun getCachedInstrumentDatasets(instrumentMfid: String): InstrumentDatasetPage? =
         instrumentDatasetsObservableCache.get(instrumentMfid)
 
-    fun invalidateInstrumentDatasets(instrumentMfid: String) =
+    fun invalidateInstrumentDatasets(instrumentMfid: String) {
         instrumentDatasetsObservableCache.invalidate(instrumentMfid)
+        _collectionRevision.update { it + 1 }
+    }
 
     suspend fun fetchFilteredInstrumentDatasetsPage(
         instrumentMfid: String,
@@ -1048,103 +1044,22 @@ class CrucibleRepository(
         query: DatasetCollectionQuery = DatasetCollectionQuery()
     ): ApiResult<List<FacetBucket>> = api.getDatasetFacetValues(field, query)
 
-    /**
-     * Resolves the sibling list for [resource] within its project, applying [groupBy]
-     * filtering. Cache-first via the project sample/dataset list cache; falls back to a
-     * filtered API call scoped to the group when no cached project list is available.
-     * Always returns a list containing at least [resource] itself.
-     */
-    suspend fun fetchSiblings(resource: CrucibleResource, groupBy: String?, sortState: SortState = SortState()): List<CrucibleResource> {
-        return when (resource) {
-            is Sample -> {
-                val projectId = resource.resolvedProjectId ?: return listOf(resource)
-                val cached = projectSamplesObservableCache.get(projectId)
-                if (cached != null) {
-                    cached.filterSiblings(groupBy, resource).ensureContains(resource, sortState)
-                } else {
-                    val sampleType = if (groupBy == null || groupBy == "TYPE") resource.sampleType else null
-                    val ownerId = if (groupBy == "OWNER") resource.ownerOrcid else null
-                    if (groupBy == "DATE") {
-                        when (val resp = api.getFilteredSamples(SampleCollectionQuery(
-                            resource = ResourceCollectionQuery(projectId = projectId)
-                        ))) {
-                            is ApiResult.Success -> resp.data.filterSiblings(groupBy, resource).ensureContains(resource, sortState)
-                            is ApiResult.Error -> listOf(resource)
-                        }
-                    } else coroutineScope {
-                        val ascending = async {
-                            api.getSampleSiblingPage(SampleSiblingQuery(
-                                anchorMfid = resource.uniqueId,
-                                projectId = projectId,
-                                direction = PageDirection.Ascending,
-                                sampleType = sampleType,
-                                ownerId = ownerId
-                            ))
-                        }
-                        val descending = async {
-                            api.getSampleSiblingPage(SampleSiblingQuery(
-                                anchorMfid = resource.uniqueId,
-                                projectId = projectId,
-                                direction = PageDirection.Descending,
-                                sampleType = sampleType,
-                                ownerId = ownerId
-                            ))
-                        }
-                        mergeSiblingPages(ascending.await(), descending.await(), resource, groupBy, sortState)
-                    }
-                }
-            }
-            is Dataset -> {
-                val projectId = resource.resolvedProjectId ?: return listOf(resource)
-                val cached = projectDatasetsObservableCache.get(projectId)
-                if (cached != null) {
-                    cached.filterSiblings(groupBy, resource).ensureContains(resource, sortState)
-                } else {
-                    val measurement = if (groupBy == null || groupBy == "MEASUREMENT") resource.measurement else null
-                    val instrumentMfid = if (groupBy == "INSTRUMENT") resource.resolvedInstrumentReference?.takeIf(::isMfidReference) else null
-                    val instrumentName = if (groupBy == "INSTRUMENT" && resource.resolvedInstrumentReference?.let(::isMfidReference) != true) resource.resolvedInstrumentName else null
-                    val dataFormat = if (groupBy == "FORMAT") resource.dataFormat else null
-                    val sessionName = if (groupBy == "SESSION") resource.sessionName else null
-                    val ownerId = if (groupBy == "OWNER") resource.ownerOrcid else null
-                    if (groupBy == "DATE") {
-                        when (val resp = api.getFilteredDatasets(DatasetCollectionQuery(
-                            resource = ResourceCollectionQuery(projectId = projectId)
-                        ))) {
-                            is ApiResult.Success -> resp.data.filterSiblings(groupBy, resource).ensureContains(resource, sortState)
-                            is ApiResult.Error -> listOf(resource)
-                        }
-                    } else coroutineScope {
-                        val ascending = async {
-                            api.getDatasetSiblingPage(DatasetSiblingQuery(
-                                anchorMfid = resource.uniqueId,
-                                projectId = projectId,
-                                direction = PageDirection.Ascending,
-                                measurement = measurement,
-                                instrumentMfid = instrumentMfid,
-                                instrumentName = instrumentName,
-                                dataFormat = dataFormat,
-                                sessionName = sessionName,
-                                ownerId = ownerId
-                            ))
-                        }
-                        val descending = async {
-                            api.getDatasetSiblingPage(DatasetSiblingQuery(
-                                anchorMfid = resource.uniqueId,
-                                projectId = projectId,
-                                direction = PageDirection.Descending,
-                                measurement = measurement,
-                                instrumentMfid = instrumentMfid,
-                                instrumentName = instrumentName,
-                                dataFormat = dataFormat,
-                                sessionName = sessionName,
-                                ownerId = ownerId
-                            ))
-                        }
-                        mergeSiblingPages(ascending.await(), descending.await(), resource, groupBy, sortState)
-                    }
-                }
-            }
-        }
+    suspend fun fetchCollectionPage(spec: crucible.lens.data.api.CollectionSpec, cursor: String? = null, anchor: String? = null): ApiResult<crucible.lens.data.api.ResourcePage> {
+        val epoch = captureCacheEpoch()
+        val result = api.getCollectionPage(spec, cursor, anchor)
+        return if (isCacheEpochCurrent(epoch)) result else ApiResult.Error(409, "Account changed")
+    }
+
+    suspend fun fetchCollectionFacets(spec: crucible.lens.data.api.CollectionSpec, field: crucible.lens.data.api.CollectionFacet, cursor: String? = null, excludeSelection: Boolean = false): ApiResult<crucible.lens.data.model.FacetResponse> {
+        val epoch = captureCacheEpoch()
+        val result = api.getCollectionFacets(spec, field, cursor, excludeSelection, byCount = excludeSelection)
+        return if (isCacheEpochCurrent(epoch)) result else ApiResult.Error(409, "Account changed")
+    }
+
+    fun offlineCollection(spec: crucible.lens.data.api.CollectionSpec): List<CrucibleResource>? {
+        if (spec.resource.affiliation != null || !spec.supportsFacets) return null
+        val content = spec.scope.projectMfid?.let(::persistedProjectContent) ?: return null
+        return if (spec.kind == crucible.lens.data.api.ResourceKind.Sample) content.samples else content.datasets
     }
 
     private val datasetFilesObservableCache = ObservableCache<String, List<AssociatedFile>>(
@@ -1357,25 +1272,9 @@ class CrucibleRepository(
         persistedProjectData.value = emptyMap()
         pendingJoinRequestCountObservableCache.invalidateAll()
         datasetFilesObservableCache.invalidateAll()
+        _collectionEpoch.value = cacheEpoch.capture()
+        _collectionRevision.update { it + 1 }
     }
-}
-
-private fun <T : CrucibleResource> mergeSiblingPages(
-    first: ApiResult<List<T>>,
-    second: ApiResult<List<T>>,
-    resource: T,
-    groupBy: String?,
-    sortState: SortState
-): List<T> {
-    val merged = ((first as? ApiResult.Success)?.data.orEmpty() + (second as? ApiResult.Success)?.data.orEmpty())
-        .distinctBy { it.uniqueId }
-    if (merged.isEmpty()) return listOf(resource)
-    @Suppress("UNCHECKED_CAST")
-    val filtered = when (resource) {
-        is Sample -> (merged as List<Sample>).filterSiblings(groupBy, resource) as List<T>
-        is Dataset -> (merged as List<Dataset>).filterSiblings(groupBy, resource) as List<T>
-    }
-    return filtered.ensureContains(resource, sortState)
 }
 
 private data class RepositoryCacheScope(
@@ -1383,10 +1282,6 @@ private data class RepositoryCacheScope(
     val serverUrl: String,
     val apiKey: String
 )
-
-private fun <T : CrucibleResource> List<T>.ensureContains(resource: T, sortState: SortState): List<T> =
-    (if (any { it.uniqueId == resource.uniqueId }) this else this + resource)
-        .applySortState(sortState, name = { name }, mfid = { uniqueId }, date = { creationTimeOrEmpty() })
 
 private fun Map<String, CachedProjectContent>.findResource(uuid: String): CrucibleResource? {
     values.forEach { content ->
@@ -1426,24 +1321,3 @@ private fun preserveResourceDetailFields(existing: CrucibleResource?, incoming: 
     )
     else -> incoming
 }
-
-private fun List<Sample>.filterSiblings(groupBy: String?, resource: Sample) =
-    filter { s -> when (groupBy) {
-        "DATE"  -> crucible.lens.data.util.dateGroupKey(s.timestamp) == crucible.lens.data.util.dateGroupKey(resource.timestamp)
-        "OWNER" -> s.ownerOrcid == resource.ownerOrcid
-        else    -> s.sampleType == resource.sampleType
-    } }
-
-private fun List<Dataset>.filterSiblings(groupBy: String?, resource: Dataset) =
-    filter { d -> when (groupBy) {
-        "INSTRUMENT" -> when {
-            d.instrument != null && resource.instrument != null -> d.instrument.uniqueId == resource.instrument.uniqueId
-            d.resolvedInstrumentId != null && resource.resolvedInstrumentId != null -> d.resolvedInstrumentId == resource.resolvedInstrumentId
-            else -> d.resolvedInstrumentName == resource.resolvedInstrumentName
-        }
-        "DATE"       -> crucible.lens.data.util.dateGroupKey(d.timestamp) == crucible.lens.data.util.dateGroupKey(resource.timestamp)
-        "FORMAT"     -> d.dataFormat == resource.dataFormat
-        "SESSION"    -> d.sessionName == resource.sessionName
-        "OWNER"      -> d.ownerOrcid == resource.ownerOrcid
-        else         -> d.measurement == resource.measurement
-    } }

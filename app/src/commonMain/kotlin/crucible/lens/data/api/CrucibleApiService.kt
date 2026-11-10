@@ -623,11 +623,14 @@ class CrucibleApiService(
         query.ownerId?.let { append("owner_id", it) }
         query.creationTimeGte?.let { append("creation_time_gte", it) }
         query.creationTimeLte?.let { append("creation_time_lte", it) }
+        query.modificationTimeGte?.let { append("modification_time_gte", it) }
+        query.modificationTimeLte?.let { append("modification_time_lte", it) }
+        query.ownerIdIsNull?.let { append("owner_id_is_null", it.toString()) }
         query.visibility?.let { append("visibility", it.apiValue) }
         query.affiliation?.let { append("affiliation", it.apiValue) }
         query.projectMfidIsNull?.let { append("project_mfid_is_null", it.toString()) }
         query.sort?.let { sort ->
-            append("sort", sort)
+            append("sort", sort.apiValue)
             query.direction?.let { append("direction", it.apiValue) }
         }
     }
@@ -651,6 +654,50 @@ class CrucibleApiService(
         appendResourceCollectionQuery(query.resource)
         query.sampleType?.let { append("sample_type", it) }
         query.sampleTypeIsNull?.let { append("sample_type_is_null", it.toString()) }
+    }
+
+    suspend fun getCollectionPage(
+        spec: CollectionSpec,
+        cursor: String? = null,
+        anchorMfid: String? = null,
+        limit: Int = 50
+    ): ApiResult<ResourcePage> = safeCall {
+        require(cursor == null || anchorMfid == null)
+        val response = client.get("$baseUrl${spec.kind.apiValue}s") {
+            authHeaders()
+            if (spec.kind == ResourceKind.Sample) url.parameters.appendSampleCollectionQuery(spec.sampleQuery())
+            else url.parameters.appendDatasetCollectionQuery(spec.datasetQuery())
+            url.parameters.append("include_owner", "true")
+            url.parameters.append("include_total", "false")
+            url.parameters.append("limit", limit.toString())
+            cursor?.let { url.parameters.append("cursor", it) }
+            anchorMfid?.let { url.parameters.append("anchor_mfid", it) }
+        }
+        if (spec.kind == ResourceKind.Sample) {
+            response.body<PaginatedResponse<Sample>>().let { ResourcePage(it.items, it.nextCursor, it.total) }
+        } else {
+            response.body<PaginatedResponse<Dataset>>().let { ResourcePage(it.items, it.nextCursor, it.total) }
+        }
+    }
+
+    suspend fun getCollectionFacets(
+        spec: CollectionSpec,
+        field: CollectionFacet,
+        cursor: String? = null,
+        excludeSelection: Boolean = false,
+        byCount: Boolean = false
+    ): ApiResult<FacetResponse> = safeCall {
+        require(spec.supportsFacets)
+        client.get("$baseUrl${spec.kind.apiValue}s/facets") {
+            authHeaders()
+            if (spec.kind == ResourceKind.Sample) url.parameters.appendSampleCollectionQuery(spec.sampleQuery(field, excludeSelection))
+            else url.parameters.appendDatasetCollectionQuery(spec.datasetQuery(field, excludeSelection))
+            url.parameters.append("field", field.apiValue)
+            url.parameters.append("sort", if (byCount) "count" else "label")
+            url.parameters.append("direction", if (byCount) "desc" else "asc")
+            url.parameters.append("limit", "50")
+            cursor?.let { url.parameters.append("cursor", it) }
+        }.body()
     }
 
     suspend fun getFilteredDatasets(
@@ -677,40 +724,6 @@ class CrucibleApiService(
             url.parameters.append("limit", limit.toString())
             if (cursor != null) url.parameters.append("cursor", cursor)
         }.body<PaginatedResponse<Sample>>()
-    }
-
-    suspend fun getSampleSiblingPage(query: SampleSiblingQuery): ApiResult<List<Sample>> = safeCall {
-        client.get("${baseUrl}samples") {
-            authHeaders()
-            url.parameters.append("anchor_mfid", query.anchorMfid)
-            url.parameters.append("sort", "name")
-            url.parameters.append("direction", query.direction.apiValue)
-            url.parameters.append("project_id", query.projectId)
-            query.sampleType?.let { url.parameters.append("sample_type", it) }
-            query.ownerId?.let { url.parameters.append("owner_id", it) }
-            url.parameters.append("include_owner", "true")
-            url.parameters.append("include_total", "false")
-            url.parameters.append("limit", query.limit.toString())
-        }.body<PaginatedResponse<Sample>>().items
-    }
-
-    suspend fun getDatasetSiblingPage(query: DatasetSiblingQuery): ApiResult<List<Dataset>> = safeCall {
-        client.get("${baseUrl}datasets") {
-            authHeaders()
-            url.parameters.append("anchor_mfid", query.anchorMfid)
-            url.parameters.append("sort", "name")
-            url.parameters.append("direction", query.direction.apiValue)
-            url.parameters.append("project_id", query.projectId)
-            query.measurement?.let { url.parameters.append("measurement", it) }
-            query.instrumentMfid?.let { url.parameters.append("instrument_mfid", it) }
-            query.instrumentName?.let { url.parameters.append("instrument_name", it) }
-            query.dataFormat?.let { url.parameters.append("data_format", it) }
-            query.sessionName?.let { url.parameters.append("session_name", it) }
-            query.ownerId?.let { url.parameters.append("owner_id", it) }
-            url.parameters.append("include_owner", "true")
-            url.parameters.append("include_total", "false")
-            url.parameters.append("limit", query.limit.toString())
-        }.body<PaginatedResponse<Dataset>>().items
     }
 
     // ── Write ────────────────────────────────────────────────────────────────

@@ -89,7 +89,7 @@ Add this entry to the server's `CRUCIBLE_AUTH_CLIENTS` JSON array while preservi
 
 The server must expose `{apiBase}/.well-known/oauth-authorization-server` with the configured issuer, authorization/token/revocation endpoints, S256, token authentication method `none`, and authorization-response issuer support. Configure the server's public URL and identity providers according to upstream [authentication operations](https://github.com/MolecularFoundryCrucible/crucible-api/blob/main/docs/hub_auth_operations.md). Upstream rejects using `CRUCIBLE_AUTH_CLIENTS` alongside legacy `HUB_AUTH_ENABLED`; migrate existing Hub registration into the same client list when necessary.
 
-The source contract was checked against crucible-api `b292cdbd6a69d8173a59dfd3e7a688ef3b6fd390` and nano-crucible `e11e6de`. Production discovery returned HTTP 404 on 2026-11-09. Registration, domain association, and a live browser round trip still require deployment verification; API-key login remains available.
+The public-client contract was checked against crucible-api `ed07f40` and nano-crucible `f45bbb8`. Staging discovery at `https://crucible.lbl.gov/testapi-staging/.well-known/oauth-authorization-server` returned HTTP 200 on 2026-11-10 with public-client PKCE, refresh, and revocation metadata. Registration, domain association, and a live browser round trip still require deployment verification; API-key login remains available.
 
 ### Android App Links
 
@@ -203,3 +203,7 @@ android.suppressUnsupportedCompileSdk=36
 - `platform/PlatformUtils.kt` - `UIPasteboard`, `UIApplication.openURL`, `UIActivityViewController`, and `ToastBus` implementation
 - `platform/QRScannerPlatform.kt` - system-managed camera permission wrapper
 - `ui/common/ShareCardGenerator.kt` - CoreGraphics QR share-card renderer
+
+## Collection browsing
+
+Android and iOS share server ordering, cursor pagination, facet grouping, modification-time filters, and collection-aware sibling navigation. Only synchronized assigned project resources are persisted; grouped browser pages and navigation sequences remain in memory and are cleared on account/server/privilege changes.

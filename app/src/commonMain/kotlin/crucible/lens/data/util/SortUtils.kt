@@ -1,7 +1,7 @@
 package crucible.lens.data.util
 
 enum class SortField(val label: String) {
-    NAME("Name"), MFID("MFID"), DATE("Date"), ACTIVITY("Last activity")
+    NAME("Name"), MFID("MFID"), DATE("Created"), ACTIVITY("Modified")
 }
 
 data class SortState(

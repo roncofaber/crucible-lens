@@ -107,7 +107,9 @@ fun ResourceControlsBar(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.background,
     filterCount: Int = 0,
-    onFilterClick: (() -> Unit)? = null
+    onFilterClick: (() -> Unit)? = null,
+    sortFields: List<SortField> = SortField.entries,
+    showSearch: Boolean = true
 ) {
     var groupMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -118,7 +120,7 @@ fun ResourceControlsBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SearchBar(
+            if (showSearch) SearchBar(
                 query = searchQuery,
                 onQueryChange = onSearchChange,
                 placeholder = searchPlaceholder,
@@ -167,7 +169,7 @@ fun ResourceControlsBar(
                     MenuSectionLabel("Sort by")
                     // Deliberately left open on click so the same entry can be tapped again to flip
                     // the direction without reopening the menu.
-                    SortField.entries.forEach { field ->
+                    sortFields.forEach { field ->
                         DropdownMenuItem(
                             text = {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

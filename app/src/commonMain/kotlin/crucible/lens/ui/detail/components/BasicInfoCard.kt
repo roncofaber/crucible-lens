@@ -34,7 +34,8 @@ internal fun BasicInfoCard(
     onNext: (() -> Unit)? = null,
     currentIndex: Int = -1,
     totalCount: Int = 0,
-    siblingsResolved: Boolean = true
+    siblingsResolved: Boolean = true,
+    hasMoreSiblings: Boolean = false
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -102,7 +103,7 @@ internal fun BasicInfoCard(
                     )
                 } else {
                     AnimatedContent(
-                        targetState = "${currentIndex + 1} / $totalCount",
+                        targetState = "${currentIndex + 1} / $totalCount${if (hasMoreSiblings) "+ loaded" else ""}",
                         transitionSpec = {
                             fadeIn(animationSpec = EffectsFastSpring) togetherWith
                                 fadeOut(animationSpec = EffectsFastSpring)

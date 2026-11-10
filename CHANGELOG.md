@@ -5,7 +5,7 @@
 ### Added
 
 - Browser sign-in now supports PKCE, secure session storage, automatic refresh, and logout revocation on configured OAuth servers, with API-key fallback
-- Search, project, and instrument filters now offer contextual facet counts, visibility and ownership filters, missing-field filters, activity sorting, and dataset keyword/data type filters
+- Search, project, and instrument filters now offer contextual facet counts, creation and modification ranges, visibility and ownership filters, missing-field filters, and dataset keyword/data type filters
 - Recent browsing history and pinned, archived, or hidden projects and instruments now synchronize across devices, with history removal and a recording toggle
 - Sample and dataset pages now offer multi-hop lineage exploration and deletion impact previews, with deletion review queues for eligible reviewers
 - Instrument browsing now offers ownership and maintenance filters, role visibility, and user/project membership management
@@ -14,9 +14,9 @@
 ### Changed
 
 - Dataset file uploads now transfer signed parts in parallel and resume interrupted sessions without re-uploading completed parts
-- Projects combine assigned and shared resources; project, instrument, owner, and resource associations stay current after renames or edits
+- Project, instrument, and filtered search collections use server ordering and facet groups that load on expansion; project browsing includes assigned and shared resources with offline snapshots available
 - Create and management actions follow account permissions, including dataset instrument reassignment, thumbnail editing, and service-account role limits
-- Resource browsing supports trusted Crucible Web QR links and bounded sibling navigation; instrument operator selection searches service accounts as you type
+- Resource navigation retains the originating list and ordering, loads more siblings at either boundary, and supports trusted Crucible Web QR links; instrument operator selection searches service accounts as you type
 
 ### Fixed
 

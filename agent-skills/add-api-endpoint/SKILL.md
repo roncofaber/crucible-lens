@@ -25,6 +25,10 @@ Choose pagination from the endpoint response:
 | Keyset cursor list (samples, datasets, projects, instruments, join/deletion requests) | `fetchAllPagesCursor` |
 | Intentionally bounded search | Decode the paginated envelope and use `items`; no all-pages helper |
 
+Interactive resource browsing uses `CollectionSpec` and `getCollectionPage` or `getCollectionFacets`, consuming one cursor page per action. Reserve all-pages helpers for synchronization and other workflows that explicitly need complete collections. Use staging (`https://crucible.lbl.gov/testapi-staging/openapi.json`) as the release contract reference and run `./scripts/check-api-contract.sh`.
+
+Keep fixed project/instrument scope separate from editable filters. Facet suggestions omit only their own selection and then reapply fixed scope; grouped views retain every filter. Preserve null buckets, exact wire values, and server ordering. The API has no measurement-date facet and does not support keyword, data type, or legacy instrument-name constraints on facets; use flat browsing for those filters. Sibling sequences retain collection queries and continuation cursors, with an inclusive `anchor_mfid` only for the initial window. Never combine an anchor and a cursor or locally re-sort a partial server page.
+
 Use explicit `@SerialName` values for wire fields that must remain stable, including single-word names whose Kotlin property might later be renamed.
 
 ## Scientific metadata

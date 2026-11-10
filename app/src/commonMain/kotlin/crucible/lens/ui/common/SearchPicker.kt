@@ -43,10 +43,8 @@ import kotlinx.coroutines.CancellationException
 /**
  * Debounced server-side search-as-you-type: waits [debounceMs] of no changes to [query] before
  * calling [search], and only once [query] reaches [minLength]. Callers below [minLength] see an
- * empty result list and no loading spinner. Mirrors the composable-hook shape already used by
- * `rememberOwnerNames` in ProjectDetailScreen.kt — for composable-local search state only; the
- * ViewModel-owned searches (ManageProjectViewModel's lead/member search) keep their own
- * cancellable-Job pattern since they need to be triggered from event handlers, not recomposition.
+ * empty result list and no loading spinner. ViewModel-owned searches keep their own cancellable
+ * jobs because event handlers trigger them independently of composition.
  */
 @Composable
 fun <T> rememberDebouncedSearchState(
