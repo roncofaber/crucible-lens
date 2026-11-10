@@ -17,7 +17,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import crucible.lens.data.model.DeletionRequestRead
+import crucible.lens.data.model.DeletionReviewDecision
 import crucible.lens.data.model.JoinRequest
+import crucible.lens.data.model.PrivilegeMode
 import crucible.lens.data.model.User
 import crucible.lens.data.util.formatDateTime
 import crucible.lens.data.util.userDisplayName
@@ -26,6 +29,8 @@ import crucible.lens.platform.getPlatformContext
 import crucible.lens.platform.openUrl
 import crucible.lens.ui.common.AppScaffold
 import crucible.lens.ui.common.ConfirmationDialog
+import crucible.lens.ui.common.DeletionRequestRow
+import crucible.lens.ui.common.DeletionReviewDialog
 import crucible.lens.ui.common.ExpandChevron
 import crucible.lens.ui.common.StandardSizeAnim
 import crucible.lens.ui.common.UserAvatar
@@ -39,7 +44,8 @@ fun AccountScreen(
     onHome: () -> Unit,
     onNavigateToOrcidLogin: () -> Unit,
     onAccountCredentialsChanging: () -> Unit = {},
-    onUserClick: (String) -> Unit = {}
+    onUserClick: (String) -> Unit = {},
+    onResourceClick: (resourceType: String, resourceId: String) -> Unit = { _, _ -> }
 ) {
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val editState by viewModel.editState.collectAsStateWithLifecycle()
@@ -48,10 +54,20 @@ fun AccountScreen(
     val activeDraft: EditUiState.Editing? = viewModel.activeDraft.collectAsStateWithLifecycle().value
     val joinRequests by viewModel.joinRequests.collectAsStateWithLifecycle()
     val joinRequestsState by viewModel.joinRequestsState.collectAsStateWithLifecycle()
+    val submittedDeletionRequests by viewModel.submittedDeletionRequests.collectAsStateWithLifecycle()
+    val reviewableDeletionRequests by viewModel.reviewableDeletionRequests.collectAsStateWithLifecycle()
+    val deletionRequestsState by viewModel.deletionRequestsState.collectAsStateWithLifecycle()
+    val reviewingDeletionRequestId by viewModel.reviewingDeletionRequestId.collectAsStateWithLifecycle()
+    val deletionReviewError by viewModel.deletionReviewError.collectAsStateWithLifecycle()
     val reviewerInfo by viewModel.reviewerInfo.collectAsStateWithLifecycle()
+    val privilegeMode by viewModel.privilegeMode.collectAsStateWithLifecycle()
+    val recordRecentResources by viewModel.recordRecentResources.collectAsStateWithLifecycle()
     var showSignOutDialog by remember { mutableStateOf(false) }
     var advancedExpanded by remember { mutableStateOf(false) }
     var joinRequestsExpanded by remember { mutableStateOf(false) }
+    var reviewableDeletionExpanded by remember { mutableStateOf(true) }
+    var submittedDeletionExpanded by remember { mutableStateOf(false) }
+    var pendingDeletionReview by remember { mutableStateOf<Pair<DeletionRequestRead, DeletionReviewDecision>?>(null) }
     val currentApiKey by viewModel.currentApiKey.collectAsStateWithLifecycle()
     var apiKeyInput by remember { mutableStateOf("") }
     var apiKeyVisible by remember { mutableStateOf(false) }
@@ -69,13 +85,15 @@ fun AccountScreen(
         usernameFormatValid
 
     LaunchedEffect(currentApiKey) {
-        if (apiKeyInput.isEmpty() && !currentApiKey.isNullOrBlank()) {
+        if (currentApiKey.isNullOrBlank()) {
+            apiKeyInput = ""
+        } else if (apiKeyInput.isEmpty()) {
             apiKeyInput = currentApiKey!!
         }
     }
-    // Keyed on currentApiKey (not Unit) so a key set outside this screen's own save flow —
+    // Keyed on currentApiKey (not Unit) so a key set outside this screen's own save flow -
     // e.g. OrcidLoginScreen writes the key straight to prefs/ApiClient without going through
-    // this ViewModel — still triggers a profile refresh once the key change propagates here,
+    // this ViewModel - still triggers a profile refresh once the key change propagates here,
     // instead of leaving a stale pre-login profileState until the screen is recreated.
     LaunchedEffect(currentApiKey) { viewModel.loadProfile() }
 
@@ -92,6 +110,30 @@ fun AccountScreen(
                 viewModel.signOut()
             },
             onDismiss = { showSignOutDialog = false }
+        )
+    }
+
+    pendingDeletionReview?.let { (request, decision) ->
+        DeletionReviewDialog(
+            request = request,
+            decision = decision,
+            isSubmitting = reviewingDeletionRequestId == request.id,
+            errorMessage = deletionReviewError,
+            onDismiss = {
+                if (reviewingDeletionRequestId == null) {
+                    viewModel.clearDeletionReviewError()
+                    pendingDeletionReview = null
+                }
+            },
+            onConfirm = { notes ->
+                viewModel.reviewDeletionRequest(
+                    requestId = request.id,
+                    decision = decision,
+                    reviewerNotes = notes
+                ) {
+                    pendingDeletionReview = null
+                }
+            }
         )
     }
 
@@ -150,11 +192,22 @@ fun AccountScreen(
                         viewModel.saveApiKey(apiKeyInput.trim())
                     }
                 )
-                is ProfileUiState.Error -> ErrorCard(
-                    title = "Could not load profile",
-                    message = (profileState as ProfileUiState.Error).message,
-                    onRetry = { viewModel.retryLoad() }
-                )
+                is ProfileUiState.Error -> {
+                    ErrorCard(
+                        title = "Could not load profile",
+                        message = (profileState as ProfileUiState.Error).message,
+                        onRetry = { viewModel.retryLoad() }
+                    )
+                    OutlinedButton(
+                        onClick = { showSignOutDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        AppIcon(AppIcons.SignOut, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Sign out")
+                    }
+                }
                 is ProfileUiState.Loaded -> {
                     val user = (profileState as ProfileUiState.Loaded).user
 
@@ -171,6 +224,63 @@ fun AccountScreen(
                     )
 
                     if (!isEditing) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.setRecordRecentResources(!recordRecentResources) }
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                                    Text(
+                                        "Record Recent Resources",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        "Sync your recently viewed resources across Crucible Hub and Lens",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = recordRecentResources,
+                                    onCheckedChange = viewModel::setRecordRecentResources
+                                )
+                            }
+                        }
+
+                        if (user.authorization?.canElevate == true) {
+                            val isElevated = privilegeMode == PrivilegeMode.Elevated
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.setPrivilegeMode(!isElevated) }
+                                        .padding(16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                                        Text(
+                                            "Elevated Admin Mode",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Text(
+                                            "Act with elevated platform permissions for this session",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = isElevated,
+                                        onCheckedChange = viewModel::setPrivilegeMode
+                                    )
+                                }
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = { showSignOutDialog = true },
                             modifier = Modifier.fillMaxWidth(),
@@ -302,6 +412,118 @@ fun AccountScreen(
                                 }
                             }
                         }
+
+                        when (val delState = deletionRequestsState) {
+                            JoinRequestsUiState.Idle, JoinRequestsUiState.Loading -> Unit
+                            is JoinRequestsUiState.Error -> ErrorCard(
+                                title = "Could not load deletion requests",
+                                message = delState.message,
+                                onRetry = { viewModel.retryDeletionRequests() }
+                            )
+                            is JoinRequestsUiState.Loaded -> delState.refreshError?.let {
+                                ErrorCard(
+                                    title = "Deletion requests may be out of date",
+                                    message = it,
+                                    onRetry = { viewModel.retryDeletionRequests() }
+                                )
+                            }
+                        }
+
+                        if (reviewableDeletionRequests.isNotEmpty()) {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp)
+                                        .animateContentSize(StandardSizeAnim)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { reviewableDeletionExpanded = !reviewableDeletionExpanded }
+                                            .padding(vertical = 16.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "Pending Deletion Reviews (${reviewableDeletionRequests.size})",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        ExpandChevron(expanded = reviewableDeletionExpanded)
+                                    }
+                                    if (reviewableDeletionExpanded) {
+                                        Column(
+                                            modifier = Modifier.padding(bottom = 16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            reviewableDeletionRequests.forEach { request ->
+                                                DeletionRequestRow(
+                                                    request = request,
+                                                    requesterFallback = reviewerInfo[request.requesterId],
+                                                    reviewerFallback = request.reviewerId?.let { reviewerInfo[it] },
+                                                    showRequester = true,
+                                                    showProject = true,
+                                                    isReviewing = reviewingDeletionRequestId == request.id,
+                                                    reviewDisabled = reviewingDeletionRequestId != null,
+                                                    onResourceClick = { req -> onResourceClick(req.resourceType.orEmpty(), req.resourceMfid) },
+                                                    onUserClick = onUserClick,
+                                                    onApprove = {
+                                                        viewModel.clearDeletionReviewError()
+                                                        pendingDeletionReview = it to DeletionReviewDecision.Approved
+                                                    },
+                                                    onReject = {
+                                                        viewModel.clearDeletionReviewError()
+                                                        pendingDeletionReview = it to DeletionReviewDecision.Rejected
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (submittedDeletionRequests.isNotEmpty()) {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp)
+                                        .animateContentSize(StandardSizeAnim)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { submittedDeletionExpanded = !submittedDeletionExpanded }
+                                            .padding(vertical = 16.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "My Deletion Requests (${submittedDeletionRequests.size})",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        ExpandChevron(expanded = submittedDeletionExpanded)
+                                    }
+                                    if (submittedDeletionExpanded) {
+                                        Column(
+                                            modifier = Modifier.padding(bottom = 16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            submittedDeletionRequests.forEach { request ->
+                                                DeletionRequestRow(
+                                                    request = request,
+                                                    requesterFallback = reviewerInfo[request.requesterId],
+                                                    reviewerFallback = request.reviewerId?.let { reviewerInfo[it] },
+                                                    showRequester = false,
+                                                    showProject = true,
+                                                    onResourceClick = { req -> onResourceClick(req.resourceType.orEmpty(), req.resourceMfid) },
+                                                    onUserClick = onUserClick
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -365,6 +587,13 @@ private fun ProfileCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        user.lastActiveAt?.takeIf { it.isNotBlank() }?.let { activeAt ->
+                            Text(
+                                "Last active ${formatDateTime(activeAt)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
@@ -424,6 +653,44 @@ private fun ProfileCard(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
+                }
+            }
+
+            user.apiKeyStatus?.let { keyStatus ->
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AppIcon(
+                        AppIcons.Key,
+                        tint = if (keyStatus.valid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            if (keyStatus.valid) "API Key · Valid" else "API Key · Invalid",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (keyStatus.valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                        )
+                        val keyDetails = buildList {
+                            keyStatus.lastUsedAt?.takeIf { it.isNotBlank() }?.let { add("Used ${formatDateTime(it).substringBefore(" · ")}") }
+                            keyStatus.expiresAt.takeIf { it.isNotBlank() }?.let { add("Expires ${formatDateTime(it).substringBefore(" · ")}") }
+                        }.joinToString(" · ")
+                        if (keyDetails.isNotBlank()) {
+                            Text(
+                                keyDetails,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -497,7 +764,7 @@ private fun NotLoggedInCard(
                 }
             )
             Button(onClick = onApiKeySave, modifier = Modifier.fillMaxWidth(), enabled = apiKeyInput.isNotBlank()) {
-                Text("API key")
+                Text("Apply key")
             }
         }
     }

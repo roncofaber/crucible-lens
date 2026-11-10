@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -103,7 +105,9 @@ fun ResourceControlsBar(
     sortState: SortState,
     onSortStateChange: (SortState) -> Unit,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.background
+    containerColor: Color = MaterialTheme.colorScheme.background,
+    filterCount: Int = 0,
+    onFilterClick: (() -> Unit)? = null
 ) {
     var groupMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -122,6 +126,19 @@ fun ResourceControlsBar(
                 shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             )
+            if (onFilterClick != null) {
+                BadgedBox(
+                    badge = {
+                        if (filterCount > 0) {
+                            Badge { Text(filterCount.toString()) }
+                        }
+                    }
+                ) {
+                    IconButton(onClick = onFilterClick) {
+                        AppIcon(AppIcons.Filter, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
             Box {
                 IconButton(onClick = { groupMenuExpanded = true }) {
                     AppIcon(AppIcons.GroupBy, modifier = Modifier.size(20.dp))

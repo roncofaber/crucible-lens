@@ -53,10 +53,19 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import crucible.lens.data.api.normalizeFacetBuckets
+import crucible.lens.data.model.Dataset
+import crucible.lens.data.model.FacetBucket
+import crucible.lens.data.model.InstrumentReference
+import crucible.lens.data.model.Sample
+import crucible.lens.data.model.User
+import crucible.lens.data.model.creationTimeOrEmpty
+import crucible.lens.data.model.resolvedInstrumentName
 import crucible.lens.data.preferences.AppPreferences
 import crucible.lens.data.sync.ProjectSyncTarget
 import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.data.util.SortState
+import crucible.lens.data.util.formatDateTime
 import crucible.lens.data.util.matchesSearch
 import crucible.lens.data.util.userDisplayName
 import crucible.lens.platform.copyToClipboard
@@ -73,6 +82,8 @@ import crucible.lens.ui.common.CollapsingAppTopBar
 import crucible.lens.ui.common.ContentFastCrossfadeSpec
 import crucible.lens.ui.common.CopyIdMenuItem
 import crucible.lens.ui.common.ErrorCard
+import crucible.lens.ui.common.FacetSuggestions
+import crucible.lens.ui.common.FilterSheet
 import crucible.lens.ui.common.IdText
 import crucible.lens.ui.common.GroupByOption
 import crucible.lens.ui.common.LoadState
@@ -80,6 +91,7 @@ import crucible.lens.ui.common.NotificationDot
 import crucible.lens.ui.common.OpenInWebMenuItem
 import crucible.lens.ui.common.RefreshMenuItem
 import crucible.lens.ui.common.ResourceControlsBar
+import crucible.lens.ui.common.SearchFilters
 import crucible.lens.ui.common.ShareMenuItem
 import crucible.lens.ui.common.TabSwitchSpec
 import kotlinx.coroutines.CancellationException
@@ -181,6 +193,8 @@ fun ProjectDetailScreen(
     val sharedLoadState by viewModel.sharedLoadState.collectAsStateWithLifecycle()
     val pagerState = rememberPagerState(pageCount = { 2 })
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var activeFilters by remember { mutableStateOf(SearchFilters()) }
+    var showFilterSheet by remember { mutableStateOf(false) }
     var sampleGroupBy by remember { mutableStateOf(SampleGroupBy.TYPE) }
     var datasetGroupBy by remember { mutableStateOf(DatasetGroupBy.MEASUREMENT) }
     var sortState by remember { mutableStateOf(SortState()) }
@@ -218,6 +232,8 @@ fun ProjectDetailScreen(
         }
     }
 
+    var initialTabLoaded by rememberSaveable { mutableStateOf(false) }
+
     // Load persisted group-by choices and default tab on first composition. valueOf is guarded
     // because a stored name can outlive its enum entry across an app update, and an unguarded
     // valueOf would throw out of this effect rather than fall back.
@@ -226,9 +242,12 @@ fun ProjectDetailScreen(
             .getOrDefault(SampleGroupBy.TYPE)
         datasetGroupBy = runCatching { DatasetGroupBy.valueOf(prefs.datasetGroupBy.first()) }
             .getOrDefault(DatasetGroupBy.MEASUREMENT)
-        val tab = prefs.defaultProjectTab.first()
-        if (tab == AppPreferences.PROJECT_TAB_DATASETS) {
-            pagerState.scrollToPage(1)
+        if (!initialTabLoaded) {
+            initialTabLoaded = true
+            val tab = prefs.defaultProjectTab.first()
+            if (tab == AppPreferences.PROJECT_TAB_DATASETS) {
+                pagerState.scrollToPage(1)
+            }
         }
     }
 
@@ -236,13 +255,21 @@ fun ProjectDetailScreen(
     val projectContent = (activeLoadState as? LoadState.Success)?.data
     val samples = projectContent?.samples ?: emptyList()
     val datasets = projectContent?.datasets ?: emptyList()
-    val filteredSamples = remember(activeLoadState, searchQuery) {
-        if (searchQuery.isBlank()) samples
-        else samples.filter { it.matchesSearch(searchQuery) }
+    val isFiltering = searchQuery.isNotBlank() || activeFilters.isActive
+    val filteredSamples = remember(activeLoadState, searchQuery, activeFilters, currentUserOrcid) {
+        samples.filter { sample ->
+            (searchQuery.isBlank() || sample.matchesSearch(searchQuery)) &&
+                sample.matchesProjectFilters(activeFilters, currentUserOrcid)
+        }
     }
-    val filteredDatasets = remember(activeLoadState, searchQuery) {
-        if (searchQuery.isBlank()) datasets
-        else datasets.filter { it.matchesSearch(searchQuery) }
+    val filteredDatasets = remember(activeLoadState, searchQuery, activeFilters, currentUserOrcid) {
+        datasets.filter { dataset ->
+            (searchQuery.isBlank() || dataset.matchesSearch(searchQuery)) &&
+                dataset.matchesProjectFilters(activeFilters, currentUserOrcid)
+        }
+    }
+    val facetSuggestions = remember(samples, datasets, members) {
+        buildProjectFacetSuggestions(samples, datasets, members)
     }
 
     // Skipped for non-members: the list endpoints filter everything out for them anyway, and the
@@ -270,6 +297,7 @@ fun ProjectDetailScreen(
                     val lead = project?.lead
                     val org = project?.organization?.takeIf { it.isNotBlank() }
                     val memberCount = members?.size
+                    val activityDate = project?.lastActivityAt?.let { formatDateTime(it).substringBefore(" · ") }
                     // Byline: lead + org on one line, matching GitHub's "by owner · org" pattern
                     // rather than each getting its own centered row. The lead is the only tappable
                     // part of this line, so it alone stays primary - org shares the block's plain
@@ -294,7 +322,7 @@ fun ProjectDetailScreen(
                             }
                         }
                     }
-                    if (memberCount != null || !isSynced) {
+                    if (memberCount != null || !isSynced || activityDate != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (memberCount != null) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -302,8 +330,14 @@ fun ProjectDetailScreen(
                                     Text(if (memberCount == 1) "1 member" else "$memberCount members", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                                 }
                             }
-                            if (!isSynced) {
+                            if (activityDate != null) {
                                 if (memberCount != null) {
+                                    Text("·", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                }
+                                Text("Active $activityDate", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
+                            if (!isSynced) {
+                                if (memberCount != null || activityDate != null) {
                                     Text("·", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -440,19 +474,21 @@ fun ProjectDetailScreen(
                             },
                             sortState = sortState,
                             onSortStateChange = { sortState = it; showToast(ctx, "Sorted by ${it.field.label} ${if (it.ascending) "↑" else "↓"}") },
+                            filterCount = activeFilters.activeCount,
+                            onFilterClick = { showFilterSheet = true },
                             containerColor = MaterialTheme.colorScheme.surface
                         )
                         PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
                             ResourceTab(
                                 selected = pagerState.currentPage == 0,
-                                label = tabLabel("Samples", filteredSamples.size, samples.size, searchQuery),
+                                label = tabLabel("Samples", filteredSamples.size, samples.size, isFiltering),
                                 icon = AppIcons.Sample,
                                 contentDescription = "samples_tab_label",
                                 onClick = { scope.launch { pagerState.animateScrollToPage(0, animationSpec = TabSwitchSpec) } }
                             )
                             ResourceTab(
                                 selected = pagerState.currentPage == 1,
-                                label = tabLabel("Datasets", filteredDatasets.size, datasets.size, searchQuery),
+                                label = tabLabel("Datasets", filteredDatasets.size, datasets.size, isFiltering),
                                 icon = AppIcons.Dataset,
                                 contentDescription = "datasets_tab_label",
                                 onClick = { scope.launch { pagerState.animateScrollToPage(1, animationSpec = TabSwitchSpec) } }
@@ -468,7 +504,7 @@ fun ProjectDetailScreen(
                         when (page) {
                             0 -> SamplesList(
                                 samples = filteredSamples,
-                                isFiltered = searchQuery.isNotBlank(),
+                                isFiltered = isFiltering,
                                 fromCache = (activeLoadState as? LoadState.Success)?.fromCache ?: false,
                                 projectContextResourceIds = projectContent?.sharedSampleIds.orEmpty(),
                                 projectId = projectSlug ?: projectReference,
@@ -481,7 +517,7 @@ fun ProjectDetailScreen(
                             )
                             1 -> DatasetsList(
                                 datasets = filteredDatasets,
-                                isFiltered = searchQuery.isNotBlank(),
+                                isFiltered = isFiltering,
                                 fromCache = (activeLoadState as? LoadState.Success)?.fromCache ?: false,
                                 projectContextResourceIds = projectContent?.sharedDatasetIds.orEmpty(),
                                 projectId = projectSlug ?: projectReference,
@@ -499,6 +535,16 @@ fun ProjectDetailScreen(
         }
     }
 
+    if (showFilterSheet) {
+        FilterSheet(
+            filters = activeFilters,
+            suggestions = facetSuggestions,
+            hideProjectFilter = true,
+            onApply = { activeFilters = it },
+            onDismiss = { showFilterSheet = false }
+        )
+    }
+
     if (showJoinDialog) {
         JoinRequestDialog(
             submissionState = joinRequestSubmission,
@@ -511,8 +557,144 @@ fun ProjectDetailScreen(
     }
 }
 
-private fun tabLabel(name: String, filtered: Int, total: Int, searchQuery: String): String =
-    if (searchQuery.isBlank()) "$name ($total)" else "$name ($filtered/$total)"
+private fun tabLabel(name: String, filtered: Int, total: Int, isFiltering: Boolean): String =
+    if (!isFiltering) "$name ($total)" else "$name ($filtered/$total)"
+
+private fun Sample.matchesProjectFilters(filters: SearchFilters, currentUserOrcid: String?): Boolean {
+    if (!filters.isActive) return true
+    if (filters.ownedByMe && (currentUserOrcid == null || (ownerOrcid != currentUserOrcid && owner?.uniqueId != currentUserOrcid))) return false
+    if (!filters.ownedByMe && filters.ownerId.isNotBlank()) {
+        val q = filters.ownerId.trim()
+        val matchesOrcid = ownerOrcid?.contains(q, ignoreCase = true) == true
+        val matchesOwner = owner?.let {
+            it.uniqueId?.contains(q, ignoreCase = true) == true ||
+                it.username?.contains(q, ignoreCase = true) == true ||
+                userDisplayName(it).contains(q, ignoreCase = true)
+        } == true
+        if (!matchesOrcid && !matchesOwner) return false
+    }
+    if (filters.visibility == crucible.lens.data.api.ResourceVisibility.Public && isPublic != true) return false
+    if (filters.visibility == crucible.lens.data.api.ResourceVisibility.Private && isPublic == true) return false
+    if (filters.sampleType.isNotBlank() && sampleType?.contains(filters.sampleType.trim(), ignoreCase = true) != true) return false
+    if (filters.sampleTypeMissing && !sampleType.isNullOrBlank()) return false
+    val createdDate = creationTimeOrEmpty().take(10)
+    if (filters.createdAfter.isNotBlank() && (createdDate.isBlank() || createdDate < filters.createdAfter.trim().take(10))) return false
+    if (filters.createdBefore.isNotBlank() && (createdDate.isBlank() || createdDate > filters.createdBefore.trim().take(10))) return false
+    return true
+}
+
+private fun Dataset.matchesProjectFilters(filters: SearchFilters, currentUserOrcid: String?): Boolean {
+    if (!filters.isActive) return true
+    if (filters.ownedByMe && (currentUserOrcid == null || (ownerOrcid != currentUserOrcid && owner?.uniqueId != currentUserOrcid))) return false
+    if (!filters.ownedByMe && filters.ownerId.isNotBlank()) {
+        val q = filters.ownerId.trim()
+        val matchesOrcid = ownerOrcid?.contains(q, ignoreCase = true) == true
+        val matchesOwner = owner?.let {
+            it.uniqueId?.contains(q, ignoreCase = true) == true ||
+                it.username?.contains(q, ignoreCase = true) == true ||
+                userDisplayName(it).contains(q, ignoreCase = true)
+        } == true
+        if (!matchesOrcid && !matchesOwner) return false
+    }
+    if (filters.visibility == crucible.lens.data.api.ResourceVisibility.Public && isPublic != true) return false
+    if (filters.visibility == crucible.lens.data.api.ResourceVisibility.Private && isPublic == true) return false
+    if (filters.measurement.isNotBlank() && measurement?.contains(filters.measurement.trim(), ignoreCase = true) != true) return false
+    if (filters.instrumentName.isNotBlank()) {
+        val q = filters.instrumentName.trim()
+        val matchesInstr = resolvedInstrumentName?.contains(q, ignoreCase = true) == true ||
+            instrumentId?.contains(q, ignoreCase = true) == true ||
+            instrument?.uniqueId?.contains(q, ignoreCase = true) == true
+        if (!matchesInstr) return false
+    }
+    if (filters.dataFormat.isNotBlank() && dataFormat?.contains(filters.dataFormat.trim(), ignoreCase = true) != true) return false
+    if (filters.dataType.isNotBlank() && dataType?.contains(filters.dataType.trim(), ignoreCase = true) != true) return false
+    if (filters.sessionName.isNotBlank() && sessionName?.contains(filters.sessionName.trim(), ignoreCase = true) != true) return false
+    if (filters.keyword.isNotBlank()) {
+        val kw = filters.keyword.trim()
+        val matchesKeyword = name.contains(kw, ignoreCase = true) ||
+            description?.contains(kw, ignoreCase = true) == true ||
+            scientificMetadata?.toString()?.contains(kw, ignoreCase = true) == true
+        if (!matchesKeyword) return false
+    }
+    if (filters.instrumentMissing && !(instrumentId.isNullOrBlank() && instrumentName.isNullOrBlank() && instrument == null)) return false
+    if (filters.measurementMissing && !measurement.isNullOrBlank()) return false
+    if (filters.dataFormatMissing && !dataFormat.isNullOrBlank()) return false
+    if (filters.sessionNameMissing && !sessionName.isNullOrBlank()) return false
+    val createdDate = creationTimeOrEmpty().take(10)
+    if (filters.createdAfter.isNotBlank() && (createdDate.isBlank() || createdDate < filters.createdAfter.trim().take(10))) return false
+    if (filters.createdBefore.isNotBlank() && (createdDate.isBlank() || createdDate > filters.createdBefore.trim().take(10))) return false
+    return true
+}
+
+private fun buildProjectFacetSuggestions(
+    samples: List<Sample>,
+    datasets: List<Dataset>,
+    members: List<User>?
+): FacetSuggestions {
+    val memberMap = members.orEmpty().mapNotNull { u -> u.uniqueId?.let { it to u } }.toMap()
+    val ownerCounts = linkedMapOf<String, Int>()
+    val ownerObjects = linkedMapOf<String, User>()
+    samples.forEach { s ->
+        val orcid = s.ownerOrcid ?: s.owner?.uniqueId
+        if (!orcid.isNullOrBlank()) {
+            ownerCounts[orcid] = (ownerCounts[orcid] ?: 0) + 1
+            val user = s.owner ?: memberMap[orcid]
+            if (user != null) ownerObjects[orcid] = user
+        }
+    }
+    datasets.forEach { d ->
+        val orcid = d.ownerOrcid ?: d.owner?.uniqueId
+        if (!orcid.isNullOrBlank()) {
+            ownerCounts[orcid] = (ownerCounts[orcid] ?: 0) + 1
+            val user = d.owner ?: memberMap[orcid]
+            if (user != null) ownerObjects[orcid] = user
+        }
+    }
+    val ownerBuckets = ownerCounts.map { (orcid, count) ->
+        val user = ownerObjects[orcid]
+        FacetBucket(
+            value = orcid,
+            label = user?.let(::userDisplayName) ?: orcid,
+            count = count,
+            owner = user
+        )
+    }
+
+    val instrCounts = linkedMapOf<String, Int>()
+    val instrLabels = linkedMapOf<String, String>()
+    val instrObjects = linkedMapOf<String, InstrumentReference>()
+    datasets.forEach { d ->
+        val key = d.resolvedInstrumentName ?: d.instrumentId ?: d.instrument?.uniqueId
+        if (!key.isNullOrBlank()) {
+            instrCounts[key] = (instrCounts[key] ?: 0) + 1
+            instrLabels[key] = d.resolvedInstrumentName ?: key
+            if (d.instrument != null) instrObjects[key] = d.instrument
+        }
+    }
+    val instrumentBuckets = instrCounts.map { (key, count) ->
+        FacetBucket(
+            value = key,
+            label = instrLabels[key] ?: key,
+            count = count,
+            instrument = instrObjects[key]
+        )
+    }
+
+    fun countStrings(values: Iterable<String?>): List<FacetBucket> =
+        values.mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
+            .groupingBy { it }
+            .eachCount()
+            .map { (v, c) -> FacetBucket(value = v, label = v, count = c) }
+
+    return FacetSuggestions(
+        owners = normalizeFacetBuckets(ownerBuckets),
+        sampleTypes = normalizeFacetBuckets(countStrings(samples.map { it.sampleType })),
+        measurements = normalizeFacetBuckets(countStrings(datasets.map { it.measurement })),
+        instruments = normalizeFacetBuckets(instrumentBuckets),
+        dataFormats = normalizeFacetBuckets(countStrings(datasets.map { it.dataFormat })),
+        sessionNames = normalizeFacetBuckets(countStrings(datasets.map { it.sessionName }))
+    )
+}
 
 @OptIn(ExperimentalAnimationApi::class)
 @Composable

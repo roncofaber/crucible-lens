@@ -62,34 +62,51 @@ class UserProfileViewModel(
     val membershipState: StateFlow<ProjectMembershipState> = _membershipState.asStateFlow()
 
     private var membershipJob: Job? = null
+    private var loadJob: Job? = null
+    private var projectsObserverJob: Job? = null
 
     fun load(identifier: String) {
         _state.value = UserProfileState.Loading
+        loadJob?.cancel()
         membershipJob?.cancel()
         _membershipState.value = ProjectMembershipState.Idle
         _addToProjectState.value = AddToProjectState.Idle
-        viewModelScope.launch {
-            val isOrcid = identifier.contains("-") && identifier.length > 10
-            val result: ApiResult<User> = if (isOrcid) {
-                when (val r = apiClient.service.resolveUsers(orcids = listOf(identifier))) {
-                    is ApiResult.Success -> r.data[identifier]?.let { ApiResult.Success(it) }
-                        ?: ApiResult.Error(404, "User not found")
-                    is ApiResult.Error -> r
+        loadJob = viewModelScope.launch {
+            try {
+                val isOrcid = identifier.contains("-") && identifier.length > 10
+                val result: ApiResult<User> = if (isOrcid) {
+                    when (val r = apiClient.service.resolveUsers(orcids = listOf(identifier))) {
+                        is ApiResult.Success -> r.data[identifier]?.let { ApiResult.Success(it) }
+                            ?: ApiResult.Error(404, "User not found")
+                        is ApiResult.Error -> r
+                    }
+                } else {
+                    apiClient.service.getUserByUsername(identifier)
                 }
-            } else {
-                apiClient.service.getUserByUsername(identifier)
+                _state.value = when (result) {
+                    is ApiResult.Success -> UserProfileState.Loaded(result.data)
+                    is ApiResult.Error -> UserProfileState.Error(result.message)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = UserProfileState.Error(e.message ?: "Connection error")
             }
-            _state.value = when (result) {
-                is ApiResult.Success -> UserProfileState.Loaded(result.data)
-                is ApiResult.Error -> UserProfileState.Error(result.message)
+        }
+        if (projectsObserverJob == null) {
+            projectsObserverJob = viewModelScope.launch {
+                repository.observeProjects().collect { projects ->
+                    _myProjects.value = projects ?: emptyList()
+                }
             }
         }
         viewModelScope.launch {
-            repository.observeProjects().collect { projects ->
-                _myProjects.value = projects ?: emptyList()
-            }
+            try {
+                repository.fetchProjects()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {}
         }
-        viewModelScope.launch { repository.fetchProjects() }
     }
 
     fun checkProjectMembership() {

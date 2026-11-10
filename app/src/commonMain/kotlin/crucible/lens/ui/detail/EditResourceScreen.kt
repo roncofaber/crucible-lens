@@ -1,4 +1,5 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:Suppress("DEPRECATION")
+@file:OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 package crucible.lens.ui.detail
 import androidx.compose.material3.ExperimentalMaterial3Api
 import crucible.lens.ui.common.AppIcon
@@ -6,6 +7,7 @@ import crucible.lens.ui.common.AppIcons
 import crucible.lens.ui.common.AppTopBar
 import crucible.lens.ui.common.DiscardChangesDialog
 import crucible.lens.ui.common.ConfirmationDialog
+import crucible.lens.ui.common.NullableJsonObjectSaver
 import crucible.lens.platform.*
 
 import androidx.compose.foundation.layout.*
@@ -16,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.unit.dp
 import crucible.lens.data.repository.CrucibleRepository
 import androidx.compose.ui.text.TextStyle
@@ -133,7 +136,7 @@ private fun EditMetadataSection(
 // ── Screen ────────────────────────────────────────────────────────────────────
 
 /**
- * Full-page equivalent of the old `EditResourceSheet` bottom sheet — converted to a real nav
+ * Full-page equivalent of the old `EditResourceSheet` bottom sheet - converted to a real nav
  * destination (`Screen.EditResource`) so it survives navigating to `MetadataEditorScreen` and
  * back the same way `CreateSampleScreen`/`CreateDatasetScreen` already do: field state is
  * `rememberSaveable` directly (no singleton draft relay needed, unlike the old sheet's
@@ -163,7 +166,12 @@ fun EditResourceScreen(
 
     LaunchedEffect(saveState) {
         when (val s = saveState) {
-            is SaveState.Success -> { editViewModel.resetState(); showToast(ctx, "Saved"); onSaved() }
+            is SaveState.Success -> {
+                MetadataHolder.clear()
+                editViewModel.resetState()
+                showToast(ctx, "Saved")
+                onSaved()
+            }
             is SaveState.Error   -> { snackbarHostState.showSnackbar(s.message); editViewModel.resetState() }
             else -> {}
         }
@@ -207,9 +215,17 @@ fun EditResourceScreen(
     var hasUnsavedChanges by remember { mutableStateOf(false) }
     var pendingNavigation by remember { mutableStateOf<(() -> Unit)?>(null) }
 
+    BackHandler(enabled = hasUnsavedChanges && !isSaving && !isMovingProject) {
+        pendingNavigation = onBack
+    }
+
     pendingNavigation?.let { action ->
         DiscardChangesDialog(
-            onConfirm = { pendingNavigation = null; action() },
+            onConfirm = {
+                MetadataHolder.clear()
+                pendingNavigation = null
+                action()
+            },
             onDismiss = { pendingNavigation = null }
         )
     }
@@ -219,9 +235,9 @@ fun EditResourceScreen(
         topBar = {
             AppTopBar(
                 title = "Edit ${if (resource is Dataset) "Dataset" else "Sample"}",
-                onBack = { if (hasUnsavedChanges) pendingNavigation = onBack else onBack() },
+                onBack = { if (hasUnsavedChanges) pendingNavigation = onBack else { MetadataHolder.clear(); onBack() } },
                 actions = {
-                    IconButton(onClick = { if (hasUnsavedChanges) pendingNavigation = onHome else onHome() }) {
+                    IconButton(onClick = { if (hasUnsavedChanges) pendingNavigation = onHome else { MetadataHolder.clear(); onHome() } }) {
                         AppIcon(AppIcons.Home)
                     }
                 }
@@ -257,10 +273,7 @@ private fun SampleEditFields(
     var isPublic by rememberSaveable { mutableStateOf(resource.isPublic ?: false) }
     val originalMetadata = remember { resource.scientificMetadata ?: JsonObject(emptyMap()) }
     val initialMetadata = remember { if (originalMetadata.isEmpty()) null else originalMetadata }
-    // Not rememberSaveable — JsonObject has no default Saver — but this is safe: MetadataHolder
-    // itself (a plain singleton, same pattern CreateSampleScreen already uses) is what survives
-    // navigating to MetadataEditorScreen and back, not this local var.
-    var metadata by remember { mutableStateOf<JsonObject?>(initialMetadata) }
+    var metadata by rememberSaveable(stateSaver = NullableJsonObjectSaver) { mutableStateOf(initialMetadata) }
 
     LaunchedEffect(MetadataHolder.isDirty) {
         if (MetadataHolder.isDirty) metadata = MetadataHolder.take()
@@ -347,7 +360,7 @@ private fun DatasetEditFields(
     var timestamp by rememberSaveable { mutableStateOf(resource.timestamp ?: "") }
     val originalMetadata = remember { resource.scientificMetadata ?: JsonObject(emptyMap()) }
     val initialMetadata = remember { if (originalMetadata.isEmpty()) null else originalMetadata }
-    var metadata by remember { mutableStateOf<JsonObject?>(initialMetadata) }
+    var metadata by rememberSaveable(stateSaver = NullableJsonObjectSaver) { mutableStateOf(initialMetadata) }
 
     LaunchedEffect(MetadataHolder.isDirty) {
         if (MetadataHolder.isDirty) metadata = MetadataHolder.take()

@@ -26,7 +26,6 @@ import crucible.lens.platform.getPlatformContext
 import crucible.lens.platform.openUrl
 import crucible.lens.ui.common.IdText
 import crucible.lens.ui.common.StandardSizeAnim
-import kotlinx.serialization.json.JsonPrimitive
 
 @Composable
 internal fun SampleDetailsCard(
@@ -78,7 +77,7 @@ internal fun SampleDetailsCard(
             Spacer(modifier = Modifier.height(6.dp))
 
             // Deletion warning
-            val sampleDeletionStatus = (sample.deletionRequest?.get("status") as? JsonPrimitive)?.content
+            val sampleDeletionStatus = sample.deletionRequest?.status
             if (sampleDeletionStatus != null) {
                 Surface(
                     color = when (sampleDeletionStatus) {

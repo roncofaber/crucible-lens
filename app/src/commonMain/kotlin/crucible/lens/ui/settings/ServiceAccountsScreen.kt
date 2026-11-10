@@ -170,7 +170,8 @@ private fun ServiceAccountRow(account: ServiceAccountSummary, enabled: Boolean, 
             AppIcon(AppIcons.Key, tint = MaterialTheme.colorScheme.primary)
             Column(modifier = Modifier.weight(1f)) {
                 Text("@${account.username}", style = MaterialTheme.typography.titleMedium)
-                Text(account.platformRole.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val activeSuffix = account.lastActiveAt?.takeIf { it.isNotBlank() }?.let { " · Active ${formatDateTime(it).substringBefore(" · ")}" } ?: ""
+                Text("${account.platformRole.label}$activeSuffix", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             AppIcon(AppIcons.NavigateNext)
         }
@@ -243,6 +244,9 @@ private fun ServiceAccountDetailDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(account.uniqueId, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                account.lastActiveAt?.takeIf { it.isNotBlank() }?.let {
+                    Text("Last active ${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall)
+                }
                 if (account.platformRole == PlatformRole.Support) {
                     Text("Platform role", style = MaterialTheme.typography.labelLarge)
                     RoleBadge(role = "support", label = account.platformRole.label)
@@ -260,6 +264,9 @@ private fun ServiceAccountDetailDialog(
                 account.apiKeyStatus?.let {
                     Text(if (it.valid) "API key valid" else "API key invalid", style = MaterialTheme.typography.labelLarge)
                     Text("Created ${formatDateTime(it.createdAt)}", style = MaterialTheme.typography.bodySmall)
+                    it.lastUsedAt?.takeIf(String::isNotBlank)?.let { used ->
+                        Text("Last used ${formatDateTime(used)}", style = MaterialTheme.typography.bodySmall)
+                    }
                     Text("Expires ${formatDateTime(it.expiresAt)}", style = MaterialTheme.typography.bodySmall)
                 }
                 if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)

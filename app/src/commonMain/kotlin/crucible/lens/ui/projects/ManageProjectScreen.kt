@@ -23,6 +23,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import crucible.lens.data.model.DeletionRequestRead
+import crucible.lens.data.model.DeletionReviewDecision
 import crucible.lens.data.model.JoinRequest
 import crucible.lens.data.model.Project
 import crucible.lens.data.model.User
@@ -33,6 +35,8 @@ import crucible.lens.data.util.userDisplayName
 import crucible.lens.ui.common.AppScaffold
 import crucible.lens.ui.common.AddOrAddedAction
 import crucible.lens.ui.common.ConfirmationDialog
+import crucible.lens.ui.common.DeletionRequestRow
+import crucible.lens.ui.common.DeletionReviewDialog
 import crucible.lens.ui.common.ErrorCard
 import crucible.lens.ui.common.ExpandChevron
 import crucible.lens.ui.common.LoadingContent
@@ -57,7 +61,8 @@ fun ManageProjectScreen(
     viewModel: ManageProjectViewModel,
     onBack: () -> Unit,
     onHome: () -> Unit = {},
-    onUserClick: (String) -> Unit = {}
+    onUserClick: (String) -> Unit = {},
+    onResourceClick: (resourceType: String, resourceId: String) -> Unit = { _, _ -> }
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val editState by viewModel.editState.collectAsStateWithLifecycle()
@@ -68,11 +73,14 @@ fun ManageProjectScreen(
     val removingMemberOrcid by viewModel.removingMemberOrcid.collectAsStateWithLifecycle()
     val removeMemberError by viewModel.removeMemberError.collectAsStateWithLifecycle()
     val reviewingJoinRequestId by viewModel.reviewingJoinRequestId.collectAsStateWithLifecycle()
+    val reviewingDeletionRequestId by viewModel.reviewingDeletionRequestId.collectAsStateWithLifecycle()
+    val deletionReviewError by viewModel.deletionReviewError.collectAsStateWithLifecycle()
     val projectActionError by viewModel.projectActionError.collectAsStateWithLifecycle()
     val isAddMemberSheetVisible by viewModel.isAddMemberSheetVisible.collectAsStateWithLifecycle()
     val leaveError by viewModel.leaveError.collectAsStateWithLifecycle()
     var showLeaveDialog by remember { mutableStateOf(false) }
     var isEditingMemberRoles by remember { mutableStateOf(false) }
+    var pendingDeletionReview by remember { mutableStateOf<Pair<DeletionRequestRead, DeletionReviewDecision>?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val isEditingProject = editState !is ProjectEditState.Idle
     val canContinueEditingMemberRoles = (state as? ManageProjectState.Loaded)?.let {
@@ -193,6 +201,30 @@ fun ManageProjectScreen(
             isDestructive = true,
             onConfirm = { showLeaveDialog = false; viewModel.leaveProject(onLeft = onHome) },
             onDismiss = { showLeaveDialog = false }
+        )
+    }
+
+    pendingDeletionReview?.let { (request, decision) ->
+        DeletionReviewDialog(
+            request = request,
+            decision = decision,
+            isSubmitting = reviewingDeletionRequestId == request.id,
+            errorMessage = deletionReviewError,
+            onDismiss = {
+                if (reviewingDeletionRequestId == null) {
+                    viewModel.clearDeletionReviewError()
+                    pendingDeletionReview = null
+                }
+            },
+            onConfirm = { notes ->
+                viewModel.reviewDeletionRequest(
+                    requestId = request.id,
+                    decision = decision,
+                    reviewerNotes = notes
+                ) {
+                    pendingDeletionReview = null
+                }
+            }
         )
     }
 
@@ -321,8 +353,8 @@ fun ManageProjectScreen(
                         is ProjectEditState.Editing, is ProjectEditState.Saving, is ProjectEditState.SaveError -> {
                             val draft = when (es) {
                                 is ProjectEditState.Editing -> es
+                                is ProjectEditState.Saving -> es.draft
                                 is ProjectEditState.SaveError -> es.draft
-                                else -> return@Column
                             }
                             val isSaving = es is ProjectEditState.Saving
                             val saveError = (es as? ProjectEditState.SaveError)?.message
@@ -351,6 +383,33 @@ fun ManageProjectScreen(
                                 reviewingRequestId = reviewingJoinRequestId,
                                 onApprove = { viewModel.approveJoinRequest(it) },
                                 onReject = { viewModel.rejectJoinRequest(it) },
+                                onUserClick = onUserClick
+                            )
+                        }
+                    }
+                    if (s.canReviewDeletionRequests) {
+                        if (s.deletionRequestsError != null) {
+                            ErrorCard(
+                                title = "Could not load deletion requests",
+                                message = s.deletionRequestsError,
+                                onRetry = { viewModel.retryDeletionRequests() }
+                            )
+                        } else if (s.deletionRequests.isNotEmpty()) {
+                            PendingDeletionRequestsCard(
+                                requests = s.deletionRequests,
+                                requesterInfo = s.requesterInfo,
+                                reviewingRequestId = reviewingDeletionRequestId,
+                                onApprove = {
+                                    viewModel.clearDeletionReviewError()
+                                    pendingDeletionReview = it to DeletionReviewDecision.Approved
+                                },
+                                onReject = {
+                                    viewModel.clearDeletionReviewError()
+                                    pendingDeletionReview = it to DeletionReviewDecision.Rejected
+                                },
+                                onResourceClick = { req ->
+                                    onResourceClick(req.resourceType.orEmpty(), req.resourceMfid)
+                                },
                                 onUserClick = onUserClick
                             )
                         }
@@ -524,6 +583,40 @@ private fun PendingRequestsCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingDeletionRequestsCard(
+    requests: List<DeletionRequestRead>,
+    requesterInfo: Map<String, User>,
+    reviewingRequestId: Int?,
+    onApprove: (DeletionRequestRead) -> Unit,
+    onReject: (DeletionRequestRead) -> Unit,
+    onResourceClick: (DeletionRequestRead) -> Unit = {},
+    onUserClick: (String) -> Unit = {}
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Pending Deletion Requests (${requests.size})", style = MaterialTheme.typography.titleMedium)
+            requests.forEach { request ->
+                DeletionRequestRow(
+                    request = request,
+                    requesterFallback = requesterInfo[request.requesterId],
+                    showRequester = true,
+                    showProject = false,
+                    isReviewing = reviewingRequestId == request.id,
+                    reviewDisabled = reviewingRequestId != null,
+                    onResourceClick = onResourceClick,
+                    onUserClick = onUserClick,
+                    onApprove = onApprove,
+                    onReject = onReject
+                )
             }
         }
     }

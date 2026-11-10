@@ -5,6 +5,7 @@ import crucible.lens.ui.common.AppIcon
 import crucible.lens.ui.common.AppIconToken
 import crucible.lens.ui.common.AppIcons
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -13,14 +14,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.PopupProperties
 import crucible.lens.data.api.ApiClient
-import crucible.lens.data.api.ApiResult
-import crucible.lens.data.model.User
-import crucible.lens.data.util.userDisplayName
+import crucible.lens.data.api.DatasetCollectionQuery
+import crucible.lens.data.api.PageDirection
+import crucible.lens.data.api.ResourceAffiliation
+import crucible.lens.data.api.ResourceCollectionQuery
 import crucible.lens.data.api.ResourceVisibility
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import crucible.lens.data.api.SampleCollectionQuery
+import crucible.lens.data.model.FacetBucket
+import crucible.lens.data.model.User
+import crucible.lens.data.util.SortState
+import crucible.lens.data.util.toUtcQueryTimestamp
+import crucible.lens.data.util.userDisplayName
 import org.koin.compose.koinInject
 
 data class SearchFilters(
@@ -37,6 +42,8 @@ data class SearchFilters(
     val instrumentName: String = "",
     val dataFormat: String = "",
     val sessionName: String = "",
+    val keyword: String = "",
+    val dataType: String = "",
     val measurementMissing: Boolean = false,
     val instrumentMissing: Boolean = false,
     val dataFormatMissing: Boolean = false,
@@ -48,18 +55,67 @@ data class SearchFilters(
     val isActive: Boolean get() = activeCount > 0
     val activeCount: Int get() = listOf(
         projectId, ownerId, createdAfter, createdBefore,
-        measurement, instrumentName, dataFormat, sessionName, sampleType
+        measurement, instrumentName, dataFormat, sessionName, keyword, dataType, sampleType
     ).count { it.isNotBlank() } + listOf(
         ownedByMe, projectMissing, measurementMissing, instrumentMissing,
         dataFormatMissing, sessionNameMissing, sampleTypeMissing
     ).count { it } + if (visibility == null) 0 else 1
 }
 
+fun SearchFilters.toResourceCollectionQuery(sortState: SortState? = null): ResourceCollectionQuery {
+    val serverSort = sortState?.toServerResourceSort()
+    val direction = when (serverSort?.second) {
+        "asc" -> PageDirection.Ascending
+        "desc" -> PageDirection.Descending
+        else -> null
+    }
+    return ResourceCollectionQuery(
+        projectId = projectId.ifBlank { null },
+        ownerId = ownerId.ifBlank { null },
+        creationTimeGte = toUtcQueryTimestamp(createdAfter),
+        creationTimeLte = toUtcQueryTimestamp(createdBefore),
+        visibility = visibility,
+        affiliation = ResourceAffiliation.Owner.takeIf { ownedByMe },
+        projectMfidIsNull = projectMissing.takeIf { it },
+        sort = serverSort?.first,
+        direction = direction
+    )
+}
+
+fun SearchFilters.toDatasetCollectionQuery(
+    instrumentMfid: String? = null,
+    sortState: SortState? = null
+): DatasetCollectionQuery = DatasetCollectionQuery(
+    resource = toResourceCollectionQuery(sortState),
+    measurement = measurement.ifBlank { null },
+    instrumentMfid = instrumentMfid?.ifBlank { null },
+    instrumentName = if (instrumentMfid.isNullOrBlank()) instrumentName.ifBlank { null } else null,
+    dataFormat = dataFormat.ifBlank { null },
+    sessionName = sessionName.ifBlank { null },
+    keyword = keyword.ifBlank { null },
+    dataType = dataType.ifBlank { null },
+    measurementIsNull = measurementMissing.takeIf { it },
+    instrumentMfidIsNull = if (instrumentMfid.isNullOrBlank()) instrumentMissing.takeIf { it } else null,
+    dataFormatIsNull = dataFormatMissing.takeIf { it },
+    sessionNameIsNull = sessionNameMissing.takeIf { it }
+)
+
+fun SearchFilters.toSampleCollectionQuery(
+    sortState: SortState? = null
+): SampleCollectionQuery = SampleCollectionQuery(
+    resource = toResourceCollectionQuery(sortState),
+    sampleType = sampleType.ifBlank { null },
+    sampleTypeIsNull = sampleTypeMissing.takeIf { it }
+)
+
 data class FacetSuggestions(
-    val measurements: List<String> = emptyList(),
-    val dataFormats: List<String> = emptyList(),
-    val sessionNames: List<String> = emptyList(),
-    val sampleTypes: List<String> = emptyList()
+    val projects: List<FacetBucket> = emptyList(),
+    val owners: List<FacetBucket> = emptyList(),
+    val instruments: List<FacetBucket> = emptyList(),
+    val measurements: List<FacetBucket> = emptyList(),
+    val dataFormats: List<FacetBucket> = emptyList(),
+    val sessionNames: List<FacetBucket> = emptyList(),
+    val sampleTypes: List<FacetBucket> = emptyList()
 )
 
 @Composable
@@ -68,10 +124,17 @@ fun FilterSheet(
     suggestions: FacetSuggestions = FacetSuggestions(),
     suggestionsError: String? = null,
     onRetrySuggestions: () -> Unit = {},
+    onFiltersChanged: (SearchFilters) -> Unit = {},
+    datasetOnly: Boolean = false,
+    hideProjectFilter: Boolean = false,
+    hideInstrumentFilter: Boolean = false,
     onApply: (SearchFilters) -> Unit,
     onDismiss: () -> Unit
 ) {
     var local by remember(filters) { mutableStateOf(filters) }
+    LaunchedEffect(local) {
+        onFiltersChanged(local)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -100,20 +163,24 @@ fun FilterSheet(
             Text("Common", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary)
 
-            FilterTextField(
-                value = local.projectId,
-                onValueChange = { local = local.copy(projectId = it, projectMissing = false) },
-                label = "Project ID",
-                icon = AppIcons.Project
-            )
-            MissingValueFilter(
-                label = "No project assigned",
-                checked = local.projectMissing,
-                onCheckedChange = { local = local.copy(projectMissing = it, projectId = if (it) "" else local.projectId) }
-            )
+            if (!hideProjectFilter) {
+                FacetSuggestionField(
+                    value = local.projectId,
+                    onValueChange = { local = local.copy(projectId = it, projectMissing = false) },
+                    suggestions = suggestions.projects,
+                    label = "Project ID",
+                    icon = AppIcons.Project
+                )
+                MissingValueFilter(
+                    label = "No project assigned",
+                    checked = local.projectMissing,
+                    onCheckedChange = { local = local.copy(projectMissing = it, projectId = if (it) "" else local.projectId) }
+                )
+            }
             OwnerPickerField(
                 ownerId = local.ownerId,
                 ownerUsername = local.ownerUsername,
+                suggestions = suggestions.owners,
                 onOwnerSelected = { user ->
                     local = local.copy(
                         ownerId = user.uniqueId ?: "",
@@ -186,13 +253,45 @@ fun FilterSheet(
             MissingValueFilter("No measurement", local.measurementMissing) {
                 local = local.copy(measurementMissing = it, measurement = if (it) "" else local.measurement)
             }
-            InstrumentPickerField(
-                value = local.instrumentName,
-                onValueChange = { local = local.copy(instrumentName = it, instrumentMissing = false) },
-                modifier = Modifier.fillMaxWidth()
-            )
-            MissingValueFilter("No registered instrument", local.instrumentMissing) {
-                local = local.copy(instrumentMissing = it, instrumentName = if (it) "" else local.instrumentName)
+            if (!hideInstrumentFilter) {
+                InstrumentPickerField(
+                    value = local.instrumentName,
+                    onValueChange = { local = local.copy(instrumentName = it, instrumentMissing = false) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (local.instrumentName.isBlank() && suggestions.instruments.isNotEmpty()) {
+                    val topInstruments = remember(suggestions.instruments) {
+                        suggestions.instruments
+                            .filter { !it.value.isNullOrBlank() || !it.instrument?.instrumentName.isNullOrBlank() }
+                            .sortedByDescending { it.count }
+                            .take(8)
+                    }
+                    if (topInstruments.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            topInstruments.forEach { bucket ->
+                                val targetName = bucket.instrument?.instrumentName?.takeIf { it.isNotBlank() }
+                                    ?: bucket.displayLabel
+                                SuggestionChip(
+                                    onClick = {
+                                        local = local.copy(instrumentName = targetName, instrumentMissing = false)
+                                    },
+                                    label = {
+                                        Text(
+                                            if (bucket.count > 0) "${bucket.displayLabel} (${bucket.count})"
+                                            else bucket.displayLabel
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                MissingValueFilter("No registered instrument", local.instrumentMissing) {
+                    local = local.copy(instrumentMissing = it, instrumentName = if (it) "" else local.instrumentName)
+                }
             }
             FacetSuggestionField(
                 value = local.dataFormat,
@@ -214,22 +313,54 @@ fun FilterSheet(
             MissingValueFilter("No session name", local.sessionNameMissing) {
                 local = local.copy(sessionNameMissing = it, sessionName = if (it) "" else local.sessionName)
             }
-
-            HorizontalDivider()
-
-            // ── Samples ───────────────────────────────────────────────────────
-            Text("Samples", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary)
-
-            FacetSuggestionField(
-                value = local.sampleType,
-                onValueChange = { local = local.copy(sampleType = it, sampleTypeMissing = false) },
-                suggestions = suggestions.sampleTypes,
-                label = "Sample type",
-                icon = AppIcons.Category
+            OutlinedTextField(
+                value = local.keyword,
+                onValueChange = { local = local.copy(keyword = it) },
+                label = { Text("Keyword") },
+                leadingIcon = { AppIcon(AppIcons.Tag, modifier = Modifier.size(20.dp)) },
+                trailingIcon = if (local.keyword.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { local = local.copy(keyword = "") }) {
+                            AppIcon(AppIcons.ClearInput)
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
-            MissingValueFilter("No sample type", local.sampleTypeMissing) {
-                local = local.copy(sampleTypeMissing = it, sampleType = if (it) "" else local.sampleType)
+            OutlinedTextField(
+                value = local.dataType,
+                onValueChange = { local = local.copy(dataType = it) },
+                label = { Text("Data type") },
+                leadingIcon = { AppIcon(AppIcons.Category, modifier = Modifier.size(20.dp)) },
+                trailingIcon = if (local.dataType.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { local = local.copy(dataType = "") }) {
+                            AppIcon(AppIcons.ClearInput)
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (!datasetOnly) {
+                HorizontalDivider()
+
+                // ── Samples ───────────────────────────────────────────────────
+                Text("Samples", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary)
+
+                FacetSuggestionField(
+                    value = local.sampleType,
+                    onValueChange = { local = local.copy(sampleType = it, sampleTypeMissing = false) },
+                    suggestions = suggestions.sampleTypes,
+                    label = "Sample type",
+                    icon = AppIcons.Category
+                )
+                MissingValueFilter("No sample type", local.sampleTypeMissing) {
+                    local = local.copy(sampleTypeMissing = it, sampleType = if (it) "" else local.sampleType)
+                }
             }
 
             if (suggestionsError != null) {
@@ -277,6 +408,7 @@ private fun MissingValueFilter(
 private fun OwnerPickerField(
     ownerId: String,
     ownerUsername: String,
+    suggestions: List<FacetBucket> = emptyList(),
     onOwnerSelected: (User) -> Unit,
     onOwnerCleared: () -> Unit
 ) {
@@ -296,7 +428,14 @@ private fun OwnerPickerField(
     // a flash between the resolved and editable renderings. Pinning the pick locally skips that
     // pointless re-search entirely instead of just animating over the flash.
     var pinned by remember { mutableStateOf<User?>(null) }
-    val isPinned = pinned?.username == query
+    LaunchedEffect(ownerId, ownerUsername) {
+        if (ownerId.isBlank() && ownerUsername.isBlank()) {
+            pinned = null
+            query = ""
+        }
+    }
+    val pinnedKey = pinned?.let { it.username?.takeIf { u -> u.isNotBlank() } ?: it.uniqueId }
+    val isPinned = !pinnedKey.isNullOrBlank() && pinnedKey == query
     val results = if (isPinned) listOf(pinned!!) else liveSearch.results
     val isSearching = if (isPinned) false else liveSearch.isSearching
     SearchPickerField(
@@ -308,63 +447,118 @@ private fun OwnerPickerField(
         },
         isSearching = isSearching,
         results = results,
-        onSelect = { user -> pinned = user; query = user.username ?: ""; onOwnerSelected(user) },
+        onSelect = { user ->
+            pinned = user
+            query = user.username?.takeIf { it.isNotBlank() } ?: user.uniqueId.orEmpty()
+            onOwnerSelected(user)
+        },
         label = "Owner",
         searchError = liveSearch.error.takeUnless { isPinned },
         onRetrySearch = liveSearch.retry,
         leadingIcon = AppIcons.Search,
         modifier = Modifier.fillMaxWidth(),
         resolution = ResolvedPicker(
-            keyOf = { it.username },
+            keyOf = { it.username?.takeIf { u -> u.isNotBlank() } ?: it.uniqueId },
             resolvedLabel = { userDisplayName(it) },
-            onClear = { query = ""; onOwnerCleared() },
+            onClear = { pinned = null; query = ""; onOwnerCleared() },
             resolvedLeading = { user -> UserChipLeading(user) }
         ),
         itemContent = { user -> UserPickerItemContent(user) }
     )
+    if (ownerId.isBlank() && suggestions.isNotEmpty()) {
+        val topOwners = remember(suggestions) {
+            suggestions
+                .filter { !it.value.isNullOrBlank() || !it.owner?.uniqueId.isNullOrBlank() }
+                .sortedByDescending { it.count }
+                .take(8)
+        }
+        if (topOwners.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                topOwners.forEach { bucket ->
+                    val user = bucket.owner ?: User(
+                        uniqueId = bucket.value,
+                        username = bucket.secondaryLabel?.removePrefix("@") ?: bucket.value,
+                        firstName = bucket.label
+                    )
+                    SuggestionChip(
+                        onClick = {
+                            pinned = user
+                            query = user.username?.takeIf { it.isNotBlank() } ?: user.uniqueId.orEmpty()
+                            onOwnerSelected(user)
+                        },
+                        label = {
+                            Text(
+                                if (bucket.count > 0) "${bucket.displayLabel} (${bucket.count})"
+                                else bucket.displayLabel
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun FacetSuggestionField(
     value: String,
     onValueChange: (String) -> Unit,
-    suggestions: List<String>,
+    suggestions: List<FacetBucket>,
     label: String,
     icon: AppIconToken
 ) {
     val matches = remember(value, suggestions) {
-        suggestions.filter { value.isBlank() || it.contains(value, ignoreCase = true) }.take(20)
+        suggestions
+            .filter { bucket ->
+                val bucketValue = bucket.value?.takeIf { it.isNotBlank() } ?: return@filter false
+                value.isBlank() ||
+                    bucketValue.contains(value, ignoreCase = true) ||
+                    bucket.displayLabel.contains(value, ignoreCase = true) ||
+                    (bucket.secondaryLabel?.contains(value, ignoreCase = true) == true)
+            }
+            .take(20)
     }
     SearchPickerField(
         query = value,
         onQueryChange = onValueChange,
         isSearching = false,
         results = matches,
-        onSelect = onValueChange,
+        onSelect = { onValueChange(it.value.orEmpty()) },
         label = label,
         leadingIcon = icon,
         reopenOnFocus = true,
         modifier = Modifier.fillMaxWidth(),
-        itemContent = { Text(it) }
-    )
-}
-
-@Composable
-private fun FilterTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    icon: AppIconToken
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(label) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        leadingIcon = { AppIcon(icon) },
-        trailingIcon = if (value.isNotBlank()) {
-            { IconButton(onClick = { onValueChange("") }) { AppIcon(AppIcons.ClearInput) } }
-        } else null
+        itemContent = { bucket ->
+            val primary = bucket.displayLabel
+            val secondary = bucket.secondaryLabel?.takeIf { it.isNotBlank() && it != primary }
+                ?: bucket.value?.takeIf { it.isNotBlank() && it != primary }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(primary, style = MaterialTheme.typography.bodyMedium)
+                    if (secondary != null) {
+                        Text(
+                            secondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (bucket.count > 0) {
+                    Text(
+                        bucket.count.toString(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 12.dp)
+                    )
+                }
+            }
+        }
     )
 }

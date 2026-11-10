@@ -4,12 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
 import crucible.lens.data.api.ApiResult
-import crucible.lens.data.api.DatasetCollectionQuery
-import crucible.lens.data.api.ResourceAffiliation
-import crucible.lens.data.api.ResourceCollectionQuery
-import crucible.lens.data.api.SampleCollectionQuery
-import crucible.lens.data.model.ResourceSearchResult
+import crucible.lens.data.api.normalizeFacetBuckets
 import crucible.lens.data.model.DatasetFacetField
+import crucible.lens.data.model.ResourceSearchResult
 import crucible.lens.data.model.SampleFacetField
 import crucible.lens.data.model.User
 import crucible.lens.data.model.resolvedProjectId
@@ -18,10 +15,12 @@ import crucible.lens.data.preferences.AppPreferences
 import crucible.lens.data.util.SearchCoverage
 import crucible.lens.data.util.SearchEndpointCategory
 import crucible.lens.data.util.searchCoverage
-import crucible.lens.data.util.toUtcQueryTimestamp
 import crucible.lens.ui.common.FacetSuggestions
 import crucible.lens.ui.common.SearchFilters
+import crucible.lens.ui.common.toDatasetCollectionQuery
+import crucible.lens.ui.common.toSampleCollectionQuery
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -72,6 +71,8 @@ class SearchViewModel(
     private val criteria = MutableStateFlow(SearchCriteria())
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
+    private var facetJob: Job? = null
+    private var lastFacetFilters: SearchFilters? = null
 
     init {
         viewModelScope.launch {
@@ -121,31 +122,53 @@ class SearchViewModel(
         _state.update { it.copy(isLoading = true, error = null, warning = null) }
     }
 
-    fun loadFacetSuggestions(forceRefresh: Boolean = false) {
+    fun loadFacetSuggestions(
+        filters: SearchFilters = _state.value.filters,
+        forceRefresh: Boolean = false
+    ) {
         val current = _state.value
-        if (current.isLoadingFacets) return
-        if (!forceRefresh && current.facetSuggestions != FacetSuggestions()) return
+        if (!forceRefresh && filters == lastFacetFilters && current.facetSuggestions != FacetSuggestions() && current.facetError == null) {
+            return
+        }
+        lastFacetFilters = filters
+        facetJob?.cancel()
         _state.update { it.copy(isLoadingFacets = true, facetError = null) }
-        viewModelScope.launch {
+        facetJob = viewModelScope.launch {
             try {
+                val datasetQuery = filters.toDatasetCollectionQuery()
+                val sampleQuery = filters.toSampleCollectionQuery()
                 coroutineScope {
-                    val measurements = async { apiClient.service.getDatasetFacetValues(DatasetFacetField.Measurement) }
-                    val formats = async { apiClient.service.getDatasetFacetValues(DatasetFacetField.DataFormat) }
-                    val sessions = async { apiClient.service.getDatasetFacetValues(DatasetFacetField.Session) }
-                    val sampleTypes = async { apiClient.service.getSampleFacetValues(SampleFacetField.SampleType) }
-                    val responses = listOf(measurements.await(), formats.await(), sessions.await(), sampleTypes.await())
-                    fun values(index: Int) = (responses[index] as? ApiResult.Success)
-                        ?.data
-                        .orEmpty()
-                        .mapNotNull { it.value }
-                        .distinct()
+                    val datasetProjects = async { apiClient.service.getDatasetFacetValues(DatasetFacetField.Project, datasetQuery) }
+                    val sampleProjects = async { apiClient.service.getSampleFacetValues(SampleFacetField.Project, sampleQuery) }
+                    val datasetOwners = async { apiClient.service.getDatasetFacetValues(DatasetFacetField.Owner, datasetQuery) }
+                    val sampleOwners = async { apiClient.service.getSampleFacetValues(SampleFacetField.Owner, sampleQuery) }
+                    val instruments = async { apiClient.service.getDatasetFacetValues(DatasetFacetField.Instrument, datasetQuery) }
+                    val measurements = async { apiClient.service.getDatasetFacetValues(DatasetFacetField.Measurement, datasetQuery) }
+                    val formats = async { apiClient.service.getDatasetFacetValues(DatasetFacetField.DataFormat, datasetQuery) }
+                    val sessions = async { apiClient.service.getDatasetFacetValues(DatasetFacetField.Session, datasetQuery) }
+                    val sampleTypes = async { apiClient.service.getSampleFacetValues(SampleFacetField.SampleType, sampleQuery) }
+                    val responses = listOf(
+                        datasetProjects.await(),
+                        sampleProjects.await(),
+                        datasetOwners.await(),
+                        sampleOwners.await(),
+                        instruments.await(),
+                        measurements.await(),
+                        formats.await(),
+                        sessions.await(),
+                        sampleTypes.await()
+                    )
+                    fun buckets(index: Int) = (responses[index] as? ApiResult.Success)?.data.orEmpty()
                     _state.update {
                         it.copy(
                             facetSuggestions = FacetSuggestions(
-                                measurements = values(0),
-                                dataFormats = values(1),
-                                sessionNames = values(2),
-                                sampleTypes = values(3)
+                                projects = normalizeFacetBuckets(buckets(0) + buckets(1)),
+                                owners = normalizeFacetBuckets(buckets(2) + buckets(3)),
+                                instruments = normalizeFacetBuckets(buckets(4)),
+                                measurements = normalizeFacetBuckets(buckets(5)),
+                                dataFormats = normalizeFacetBuckets(buckets(6)),
+                                sessionNames = normalizeFacetBuckets(buckets(7)),
+                                sampleTypes = normalizeFacetBuckets(buckets(8))
                             ),
                             isLoadingFacets = false,
                             facetError = if (responses.any { response -> response is ApiResult.Error }) {
@@ -251,9 +274,9 @@ class SearchViewModel(
         val resources = (projects as? ApiResult.Success)?.data.orEmpty().map {
             ResourceSearchResult(it.projectId, "project", it.title ?: it.projectId)
         } + (samples as? ApiResult.Success)?.data.orEmpty().map {
-            ResourceSearchResult(it.uniqueId, "sample", it.name, it.ownerOrcid, projectId = it.resolvedProjectId, projectLabel = it.resolvedProjectName)
+            ResourceSearchResult(it.uniqueId, "sample", it.name, it.ownerOrcid, projectId = it.resolvedProjectId, projectLabel = it.resolvedProjectName, scientificMetadata = it.scientificMetadata)
         } + (datasets as? ApiResult.Success)?.data.orEmpty().map {
-            ResourceSearchResult(it.uniqueId, "dataset", it.name, it.ownerOrcid, projectId = it.resolvedProjectId, projectLabel = it.resolvedProjectName)
+            ResourceSearchResult(it.uniqueId, "dataset", it.name, it.ownerOrcid, projectId = it.resolvedProjectId, projectLabel = it.resolvedProjectName, scientificMetadata = it.scientificMetadata)
         }
 
         publish(
@@ -266,38 +289,11 @@ class SearchViewModel(
 
     private suspend fun searchFilters(current: SearchCriteria) = coroutineScope {
         val filters = current.filters
-        val after = toUtcQueryTimestamp(filters.createdAfter)
-        val before = toUtcQueryTimestamp(filters.createdBefore)
-        val projectId = filters.projectId.ifBlank { null }
-        val ownerId = filters.ownerId.ifBlank { null }
-        val resourceQuery = ResourceCollectionQuery(
-            projectId = projectId,
-            ownerId = ownerId,
-            creationTimeGte = after,
-            creationTimeLte = before,
-            visibility = filters.visibility,
-            affiliation = ResourceAffiliation.Owner.takeIf { filters.ownedByMe },
-            projectMfidIsNull = filters.projectMissing.takeIf { it }
-        )
         val samplesRequest = async {
-            apiClient.service.getFilteredSamples(SampleCollectionQuery(
-                resource = resourceQuery,
-                sampleType = filters.sampleType.ifBlank { null },
-                sampleTypeIsNull = filters.sampleTypeMissing.takeIf { it }
-            ))
+            apiClient.service.getFilteredSamples(filters.toSampleCollectionQuery())
         }
         val datasetsRequest = async {
-            apiClient.service.getFilteredDatasets(DatasetCollectionQuery(
-                resource = resourceQuery,
-                measurement = filters.measurement.ifBlank { null },
-                instrumentName = filters.instrumentName.ifBlank { null },
-                dataFormat = filters.dataFormat.ifBlank { null },
-                sessionName = filters.sessionName.ifBlank { null },
-                measurementIsNull = filters.measurementMissing.takeIf { it },
-                instrumentMfidIsNull = filters.instrumentMissing.takeIf { it },
-                dataFormatIsNull = filters.dataFormatMissing.takeIf { it },
-                sessionNameIsNull = filters.sessionNameMissing.takeIf { it }
-            ))
+            apiClient.service.getFilteredDatasets(filters.toDatasetCollectionQuery())
         }
         val samples = samplesRequest.await()
         val datasets = datasetsRequest.await()
@@ -307,9 +303,9 @@ class SearchViewModel(
         }
         val requested = setOf(SearchEndpointCategory.SAMPLES, SearchEndpointCategory.DATASETS)
         val resources = (samples as? ApiResult.Success)?.data.orEmpty().map {
-            ResourceSearchResult(it.uniqueId, "sample", it.name, it.ownerOrcid, projectId = it.resolvedProjectId, projectLabel = it.resolvedProjectName)
+            ResourceSearchResult(it.uniqueId, "sample", it.name, it.ownerOrcid, projectId = it.resolvedProjectId, projectLabel = it.resolvedProjectName, scientificMetadata = it.scientificMetadata)
         } + (datasets as? ApiResult.Success)?.data.orEmpty().map {
-            ResourceSearchResult(it.uniqueId, "dataset", it.name, it.ownerOrcid, projectId = it.resolvedProjectId, projectLabel = it.resolvedProjectName)
+            ResourceSearchResult(it.uniqueId, "dataset", it.name, it.ownerOrcid, projectId = it.resolvedProjectId, projectLabel = it.resolvedProjectName, scientificMetadata = it.scientificMetadata)
         }
         publish(current, resources, emptyList(), searchCoverage(requested, failures))
     }

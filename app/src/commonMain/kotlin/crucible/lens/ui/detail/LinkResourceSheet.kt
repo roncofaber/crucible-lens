@@ -71,7 +71,9 @@ fun LinkResourceSheet(
 
     LaunchedEffect(resource.uniqueId) { viewModel.start(resource.uniqueId) }
     LaunchedEffect(state.submission) {
-        if (state.submission is LinkSubmissionState.Submitted) {
+        val submitted = state.submission as? LinkSubmissionState.Submitted
+        if (submitted != null) {
+            repository.invalidateResource(submitted.targetUniqueId)
             viewModel.reset()
             onLinked()
         }
@@ -83,9 +85,6 @@ fun LinkResourceSheet(
     }
 
     val isSameType = resolvedType == currentType
-    val projectNames = remember {
-        repository.getCachedProjects()?.associate { it.projectId to (it.title ?: it.projectId) } ?: emptyMap<String, String>()
-    }
 
     ModalBottomSheet(
         onDismissRequest = {
@@ -107,14 +106,9 @@ fun LinkResourceSheet(
             ) {
                 Text("Link Resource", style = MaterialTheme.typography.titleLarge)
 
-                // ── Selected resource card ────────────────────────────────────
                 if (selectedResource != null) {
                     val sel = selectedResource
                     val selType = resolvedType ?: ""
-                    val selProjectId = when (sel) {
-                        is Sample -> sel.resolvedProjectId
-                        is Dataset -> sel.resolvedProjectId
-                    }
                     val selProjectName = when (sel) {
                         is Sample -> sel.resolvedProjectName
                         is Dataset -> sel.resolvedProjectName
@@ -155,7 +149,6 @@ fun LinkResourceSheet(
                     }
                 }
 
-                // ── QR scanner inline ─────────────────────────────────────────
                 if (scanning) {
                     Box(
                         modifier = Modifier
@@ -181,7 +174,6 @@ fun LinkResourceSheet(
                     }
                 }
 
-                // ── Search / UUID input ───────────────────────────────────────
                 if (selectedResource == null) OutlinedTextField(
                     value = input,
                     onValueChange = { viewModel.updateInput(it, resource) },
@@ -231,7 +223,6 @@ fun LinkResourceSheet(
                     }
                 }
 
-                // ── Search results from project ───────────────────────────────
                 if (searchResults.isNotEmpty() && selectedResource == null) {
                     Text("Results", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -244,16 +235,12 @@ fun LinkResourceSheet(
                             is Sample -> AppIcons.Sample
                             is Dataset -> AppIcons.Dataset
                         }
-                        val resultProjectId = when (result) {
-                            is Sample -> result.resolvedProjectId
-                            is Dataset -> result.resolvedProjectId
-                        }
                         val projectName = when (result) {
                             is Sample -> result.resolvedProjectName
                             is Dataset -> result.resolvedProjectName
                         }
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.fillMaxWidth().clickable {
                                 viewModel.selectResource(result)
@@ -269,11 +256,6 @@ fun LinkResourceSheet(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(result.name, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                                    // Project name and mfid need different styling (prose vs.
-                                    // monospace ID, full vs. dimmed opacity) but must still
-                                    // truncate together as one line, so they're spans of one
-                                    // AnnotatedString rather than separate Texts in a Row - a
-                                    // Row wouldn't ellipsize as a unit the way a single Text does.
                                     val idColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     val subtitle = buildAnnotatedString {
                                         if (projectName != null) {
@@ -302,7 +284,6 @@ fun LinkResourceSheet(
                     )
                 }
 
-                // ── Direction selector (same-type only) ───────────────────────
                 if (resolvedType != null && isSameType) {
                     ExposedDropdownMenuBox(
                         expanded = directionExpanded,
@@ -334,7 +315,6 @@ fun LinkResourceSheet(
                     }
                 }
 
-                // ── Link summary (cross-type) ─────────────────────────────────
                 if (resolvedType != null && !isSameType) {
                     val desc = buildLinkDescription(currentType, resolvedType)
                     if (desc != null) {
@@ -353,7 +333,6 @@ fun LinkResourceSheet(
                     }
                 }
 
-                // ── Recent suggestions ────────────────────────────────────────
                 if (searchResults.isEmpty()) {
                     val recent = remember(recentHistory) {
                         recentHistory.filter { it.uuid != resource.uniqueId }.take(3)
@@ -363,7 +342,7 @@ fun LinkResourceSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         recent.forEach { item ->
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 shape = MaterialTheme.shapes.small,
                                 modifier = Modifier.fillMaxWidth().clickable {
                                     viewModel.updateInput(item.uuid, resource)

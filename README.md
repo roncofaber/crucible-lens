@@ -8,15 +8,15 @@ Android + iOS app (Kotlin Multiplatform + Compose Multiplatform) for browsing, c
 
 - QR code scanning and manual UUID lookup
 - Search across samples, datasets, projects, and people, with scientific-metadata search, facet suggestions, visibility filters, ownership filters, and missing-field filters
-- Project browser with pinning, offline sync, combined assigned and shared resources, and member or join-request management
-- Create and edit samples, datasets, projects, and instruments; add colleagues to a project from search or their profile
-- Instrument browser with search, pinning, per-instrument dataset listing, and service-account operator management
-- Sample and dataset detail views with swipe-based sibling navigation
+- Project browser with pinning, archiving, offline sync, combined assigned and shared resources, and member, join-request, or deletion-request management
+- Create and edit samples, datasets, projects, and instruments; upload dataset files; add colleagues to a project from search or their profile
+- Instrument browser with search, pinning, per-instrument dataset listing, and member or service-account operator management
+- Sample and dataset detail views with swipe-based sibling navigation, interactive lineage graph sheet, access management, and deletion requests
 - Dataset thumbnail viewing and editing plus scientific metadata viewing and editing
 - Capability-gated service-account administration for authorized platform administrators
 - Parent/child relationship navigation and Crucible Web integration
 - QR code sharing for any resource
-- Browsing history and last-visited shortcut
+- Cross-device synchronization for pinned/archived projects, pinned/hidden instruments, and recent browsing history
 - Light/dark theme with accent color and contrast picker, plus Android 12+ dynamic color
 - ORCID sign-in
 
@@ -47,7 +47,8 @@ Every tagged version is also published on the [Releases](../../releases) page. I
 5. Run on a device or emulator (API 26+)
 6. On first launch, go to **Settings > Account** and login via ORCID or enter your API key
 
-iOS builds require Xcode on macOS — see `dev/platform-parity.md`.
+
+iOS builds require Xcode on macOS - see `dev/platform-parity.md`.
 
 ## Tech Stack
 

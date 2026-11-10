@@ -17,4 +17,9 @@ object FilesHolder {
         files = emptyList()
         return result
     }
+
+    fun clear() {
+        files = emptyList()
+        isDirty = false
+    }
 }

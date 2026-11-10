@@ -15,11 +15,10 @@ Deep reference for structure, data flow, and caching. `AGENTS.md` is the fast-re
 | Date/time | kotlinx-datetime 0.7.1 |
 | QR | easyqrscan (scanning) + qr-kit (display) |
 | Image picking | Native pickers on both platforms - no third-party library |
-| WebView (ORCID) | compose-webview-multiplatform 2.0.3 |
 | Browser links | AndroidX Browser 1.10.0 on Android, UIKit on iOS |
 | Navigation | org.jetbrains.androidx.navigation 2.9.2 |
 | DI | Koin 4.2.0 |
-| Build | AGP 9.2.1, Gradle 9.5.1, min SDK 26, target/compile SDK 36 |
+| Build | AGP 9.3.2, Gradle 9.7.1, min SDK 26, target/compile SDK 36 |
 
 All versions are declared once in `gradle/libs.versions.toml` and referenced via `libs.*`.
 
@@ -36,8 +35,7 @@ androidApp/            Thin Android application shell (signing, ProGuard, manife
 iosApp/                Xcode project (via XcodeGen) + Swift entry point - depends on app/
 ```
 
-There is no `src/main/` - the module uses `com.android.kotlin.multiplatform.library`, so Android
-resources and the manifest live in `src/androidMain/`.
+There is no `src/main/` - the module uses `com.android.kotlin.multiplatform.library`, so Android resources and the manifest live in `src/androidMain/`.
 
 ### Package layout (commonMain)
 
@@ -51,16 +49,20 @@ crucible.lens
 │   ├── preferences/  AppPreferences interface, PreferencesFactory (expect/actual)
 │   ├── repository/   CrucibleRepository - single point of contact for resource/project/instrument fetches
 │   ├── sync/         DataSyncManager - persistence, request coalescing, and project synchronization
+│   ├── upload/       DatasetFileUploader - signed-URL GCS upload orchestration and CRC32C verification
 │   └── util/         SearchExtensions, DateTimeUtils, SortUtils, FormatUtils, CryptoUtils,
-│                     DuplicateHolder, SearchPickerConstants
+│                     ProjectMemberRole, ProjectSlug, ResourceAccess, ResourceLinkOperation,
+│                     ResourceReference, SearchCoverage, SearchPickerConstants, SyncSuggestions
 ├── di/               AppModule (Koin module), KoinInit (initKoin())
 └── ui
+    ├── access/       ManageResourceAccessScreen, ManageResourceAccessViewModel
     ├── common/       LoadState, AppTopBar (+ CollapsingAppTopBar), AppIcons, AppAnimations,
     │                 ResourceCard, ResourceListComponents, SectionHeader, SearchPicker,
     │                 SwipeToHideItem, NotificationDot, UserComponents, MetadataEditor,
     │                 SaveableStateMap, QrCodeDialog, LazyColumnScrollbar, LongPressMenuBox, …
     ├── create/       CreateSampleScreen, CreateDatasetScreen, CreateEditViewModels, AddFilesScreen
-    ├── detail/       ResourceDetailScreen, ResourceDetailViewModel, EditResourceScreen, LinkResourceSheet
+    ├── detail/       ResourceDetailScreen, ResourceDetailViewModel, EditResourceScreen, LinkResourceSheet,
+    │                 LineageSheet, LineageViewModel
     ├── history/      HistoryScreen
     ├── home/         HomeScreen, HomeViewModel
     ├── instruments/  InstrumentList/Detail/Manage Screen + ViewModel
@@ -87,6 +89,8 @@ All JSON models use `@Serializable` + `@SerialName("snake_case")`. The decoder s
 - **`ResourceSearchResult`** - the unified row type both search modes produce. Its `projectId` is not returned by `/resources/metadata/search`; it is populated client-side in name-search mode, where `searchSamples`/`searchDatasets` already return full objects carrying it. Dataset name-search results also carry a transient resolved project label. Metadata-mode results therefore have a null `projectId` and fall back to the MFID. Preserve that asymmetry rather than adding per-result lookups.
 - **`Project`** - `uniqueId` is the stable V3 MFID and `projectId` is the editable human-readable slug. Canonical detail caches, navigation, pins, and stored selections use only the MFID. Slugs are resolved through the exact project collection filter before navigation.
 - **`Instrument`** - `uniqueId` is the stable V3 MFID, `instrumentId` is the editable human-readable slug, and `instrumentName` is the display label. Canonical detail caches and navigation use only the MFID. Dataset responses retain `instrument_id` and `instrument_name` for compatibility while their `instrument` reference supplies the current display name and canonical navigation target. `ownerOrcid` is the canonical owner identity, while `owner` is the optional expanded public user profile.
+- **`User`** - `uniqueId` remains the stable identity and may be an MFID. The optional `orcid` and `orcidVerified` describe a linked ORCID. `linkedOrcid()` uses that field, with a format-checked fallback for legacy ORCID identities, when rendering external profile links; avatars and account scoping still use `uniqueId`.
+- **`ResourceGraphResponse`** - `requested_depth`, `returned_depth`, `has_more`, and `truncated` describe the bounded result. Nodes use `traversal_depth` and an optional nested project reference; edges use `kind` (`lineage` or `association`) and nullable `relationship_type`. The server returns accessible nodes. The UI defensively renders missing edge targets as non-clickable restricted placeholders and reports truncated results. `LineageViewModel` owns loading and retains data on refresh failure.
 - Also: `Instrument`, `UserLead`, `AccountResponse`, `MetadataSearchResult`, and the
   request DTOs (`SampleCreateRequest`, `DatasetCreateRequest`, `ThumbnailCreateRequest`,
   `SampleUpdateRequest`, `DatasetUpdateRequest`).
@@ -95,17 +99,7 @@ All JSON models use `@Serializable` + `@SerialName("snake_case")`. The decoder s
 
 ## API (`data/api/`)
 
-Ktor-based `CrucibleApiService`. Base URL and API key are user-configurable; auth header is
-`Authorization: Bearer <api_key>` on every request.
-
-Every response is wrapped - always branch on both arms:
-
-```kotlin
-sealed class ApiResult<out T> {
-    data class Success<T>(val data: T) : ApiResult<T>()
-    data class Error(val code: Int, val message: String) : ApiResult<Nothing>()
-}
-```
+Ktor-based `CrucibleApiService`. The base URL and manual API key are user-configurable. Authenticated requests use Bearer authorization with an API key, plus `Crucible-Privilege-Mode: <normal|elevated>` (defaulting to `normal` and resetting on credential or server changes).
 
 ### Endpoints
 
@@ -114,13 +108,13 @@ sealed class ApiResult<out T> {
 | `GET /resources/{uuid}?include_datasets=false&include_links=true&include_metadata=true&include_owner=true` | Unified fetch that resolves type and returns the resource in one call. Sample responses use lightweight links without the deprecated embedded dataset collection |
 | `GET /samples/{uuid}?include_datasets=false&include_links=true&include_owner=true` | Full sample with lightweight relationships and expanded owner, without duplicate embedded dataset records |
 | `GET /datasets/{uuid}?include_links=true&include_metadata=true&include_owner=true` | Dataset, scientific metadata, expanded owner, and lightweight instrument and project references inline |
-| `GET /datasets?instrument_mfid={mfid}&limit=100&cursor=...` | Canonical instrument dataset pages. Instrument Detail loads one page automatically and follows `next_cursor` only after an explicit Load more action |
+| `GET /datasets?instrument_mfid={mfid}&limit=100&cursor=...` | Canonical instrument dataset pages with optional contextual filters and server-side `sort` and `direction`. Instrument Detail loads one page automatically and follows `next_cursor` only after an explicit Load more action |
 | `GET /samples?project_mfid={mfid}&project_scope={assigned|shared}&limit=1000&cursor=...` | Canonical project sample collections. Assigned results drive synchronization; Project Detail merges live Shared results into the same list |
 | `GET /datasets?project_mfid={mfid}&project_scope={assigned|shared}&limit=1000&cursor=...` | Canonical project dataset collections with the same merge and cache boundary as project samples |
 | `GET /samples/search?q={query}&project_mfid={mfid}&project_scope={assigned|shared|all}&limit=20` | Bounded relevance search with optional project relationship scope; no cursor or offset pagination |
 | `GET /datasets/search?q={query}&project_mfid={mfid}&project_scope={assigned|shared|all}&limit=20` | Dataset equivalent of project-scoped sample name search |
-| `GET /samples/facets?field=...`, `GET /datasets/facets?field=...` | Cursor-paginated value buckets used as editable filter suggestions. Facets do not restrict users from entering a new value |
-| `GET /samples`, `GET /datasets` with `visibility`, `affiliation=owner`, and `*_is_null` | Advanced search filters for visibility, the signed-in owner's resources, and missing scientific or assignment fields |
+| `GET /samples/facets?field=...`, `GET /datasets/facets?field=...` | Cursor-paginated value buckets (`value`, `label`, `secondary_label`, `count`, plus optional nested `owner`, `instrument`, and `project` references) scoped by active contextual filters (omitting the target field's own constraint). Facets populate filter suggestion dropdowns with live counts without restricting users from entering a new value |
+| `GET /samples`, `GET /datasets` with `visibility`, `affiliation=owner`, `keyword`, `data_type`, `sort`, `direction`, and `*_is_null` | Advanced search filters for visibility, the signed-in owner's resources, dataset keywords and data types, explicit server-side ordering, and missing scientific or assignment fields |
 | `GET /samples`, `GET /datasets` with `anchor_mfid`, `sort=name`, and `direction` | Inclusive bounded sibling windows around an open resource when its project collection is not cached |
 | `PATCH /samples/{mfid}`, `PATCH /datasets/{mfid}` | Descriptive fields only. Project and instrument assignments use dedicated operations |
 | `PUT /datasets/{dataset_mfid}/instrument` | Assigns a registered instrument by canonical MFID and returns the current and previous instrument references |
@@ -135,7 +129,11 @@ sealed class ApiResult<out T> {
 | `GET /users/search?q=...&is_service_account=true` | Service-account-only autocomplete for instrument operator selection |
 | `GET`/`POST /service_accounts`, `GET`/`PATCH /service_accounts/{unique_id}`, `POST /service_accounts/{unique_id}/rotate_key` | Capability-gated platform administration. Create and rotate responses contain an API key exactly once and the app never persists it |
 | `PATCH /datasets/{dsid}/thumbnails/{thumbnail_id}` | Replaces a thumbnail name, image, or both for users with dataset edit capability |
-| `GET /projects/{project_mfid}` | Canonical singleton project lookup with caller capabilities. Readable by any authenticated user - see "Access model" |
+| `POST /datasets/{dataset_mfid}/upload/multipart/initiate`, `POST /files/{file_mfid}/upload/multipart/initiate` | Starts a signed multipart upload (`xml-multipart-signed-v1`) for a new dataset file or existing file replacement |
+| `GET /datasets/{dataset_mfid}/upload/multipart/{upload_id}` | Returns session state and paginated provider-acknowledged parts (`next_part_number_marker`) for resumable transfers |
+| `POST /datasets/{dataset_mfid}/upload/multipart/{upload_id}/parts` | Signs up to 64 part PUT URLs with per-part Base64 CRC32C checksums |
+| `POST /datasets/{dataset_mfid}/upload/multipart/complete`, `DELETE /datasets/{dataset_mfid}/upload/multipart/{upload_id}` | Verifies whole-object SHA-256 and Base64 CRC32C and publishes `AssociatedFile`, or aborts an incomplete upload |
+| `GET /projects/{project_mfid}` | Canonical singleton project lookup with caller capabilities (and optional `include_members=true` inline member list). Readable by any authenticated user - see "Access model" |
 | `GET /projects?project_id={slug}` | Exact project-slug resolution with caller capabilities. The client requests at most two records and rejects zero or multiple matches |
 | `GET /projects/search` | Project discovery search |
 | `POST /projects` | Creates a project; see "Project creation" |
@@ -145,22 +143,27 @@ sealed class ApiResult<out T> {
 | `POST /projects/{project_reference}/users/{user_id}` | Editors and above can add a member strictly below their own role: editors through contributor, admins through editor, and owners through admin |
 | `PATCH /projects/{project_reference}/users/{user_id}` | Editors and above can change only members strictly below their own role; same-role and owner mutations are rejected |
 | `DELETE /projects/{project_reference}/users/{user_id}` | Platform administrators, the project owner, or the member themselves. The owner **cannot** remove themselves (409) - transfer ownership first |
-| `GET /instruments?status={active|maintenance|decommissioned}&include_owner=true` | Paginated status-filtered instrument list with expanded owners. The app always sends a status and defaults to active |
-| `GET /instruments/search?q=...&status=active` | Fuzzy instrument search restricted to active instruments for dataset pickers |
-| `GET /instruments/{instrument_mfid}?include_owner=true` | Canonical singleton instrument lookup with expanded owner and caller capabilities |
+| `GET /instruments?status={active|maintenance|decommissioned}&affiliation={owner|maintainer}&include_owner=true` | Paginated instrument list filtered by optional status and optional caller affiliation (`owner` or `maintainer`) with expanded owners and caller `role` |
+| `GET /instruments/search?q=...&status=active&affiliation={owner|maintainer}` | Fuzzy instrument search with optional status and caller affiliation filters |
+| `GET /instruments/{instrument_mfid}?include_owner=true&include_members=true` | Canonical singleton instrument lookup with expanded owner, caller capabilities, caller `role`, and inline access grants (`members`) |
 | `GET /instruments?instrument_id={slug}` | Exact instrument-slug resolution with caller capabilities. The client requests at most two records and rejects zero or multiple matches |
 | `POST /instruments` | Registers a self-owned instrument from its validated ID, display name, location, and optional descriptive fields. Service accounts are rejected by the API |
 | `PATCH /instruments/{instrument_mfid}` | Editor-gated descriptive update or validated `instrument_id` change. Ownership and status are excluded |
 | `POST /resources/{instrument_mfid}/transfer_ownership` | Owner or platform-admin preview and confirmed instrument ownership transfer |
 | `POST /instruments/{instrument_mfid}/status?status=` | Admin-gated lifecycle transition among `active`, `maintenance`, and `decommissioned` |
 | `GET`/`POST`/`DELETE` `/instruments/{instrument_mfid}/service_accounts...` | Admin-gated instrument service-account bindings |
-| `POST /deletion_requests` | Soft-delete request |
+| `POST /resources/{mfid}/delete` | Submits a soft-delete request for a sample or dataset and returns a `DeletionRequestRead` with `DeletionPreviewRead` impact/blocking summary and `DeletionRequestCapabilities` |
+| `GET /deletion_requests?scope={submitted|reviewable}&status=...&project_mfid=...` | Lists submitted deletion requests or reviewable deletion requests (cross-project or scoped to a project MFID) |
+| `GET /deletion_requests/{request_id}`, `PATCH /deletion_requests/{request_id}` | Inspects or approves/rejects a pending deletion request (`status = approved | rejected`, optional `reviewer_notes`) |
 | `POST /access_groups/{group_name}/join` | Request to join (`group_name` is always a `project_id` today); 409 if already a member or already pending |
 | `GET /join_requests` | Filters `group_name`/`status`/`requester_id` - see "Join requests" |
 | `PATCH /join_requests/{request_id}` | Approve/reject; approval adds the member server-side |
 | `GET /account/join_requests?status=` | The caller's own history across all projects |
+| `GET`/`POST`/`DELETE` `/account/recent-resources`, `DELETE /account/recent-resources/{resource_mfid}` | Cross-device recent resource history (up to 50 items), gated by `record_recent_resources` |
+| `GET`/`PATCH` `/account/preferences` | RFC 7396 JSON Merge Patch account preferences with `ETag` and `If-Match` concurrency control (`412 Precondition Failed` on stale revision) |
+| `GET /resources/{resource_mfid}/graph` | Bounded graph with `direction=both\|upstream\|downstream` and `relationship_kind=lineage\|association`; the sheet offers 1..3 hops |
 
-**Pagination**: `fetchAllPages` is retained for offset-based lists. `fetchAllPagesCursor` follows `next_cursor` for samples, datasets, projects, and instruments, and those collection requests use `include_total=false` when no progress total is needed. Facet requests also follow their opaque cursor. Search endpoints return a flat list and need neither helper.
+**Pagination**: `fetchAllPages` handles offset-based lists. `fetchAllPagesCursor` follows `next_cursor` for samples, datasets, projects, instruments, join requests, and deletion requests; resource collections use `include_total=false` when no progress total is needed. Facet requests also follow their opaque cursor. Search endpoints return paginated envelopes, but bounded searches intentionally consume only `items` from the first response. Cursor loops stop on an empty page or repeated cursor.
 
 `EditResourceScreen` keeps ordinary descriptive saves separate from project and instrument assignment. Selecting another project first requests the server preview and then presents the resolved source and destination for confirmation. Successful moves update the resource detail cache and invalidate both affected project-list caches. A dataset instrument change uses the dedicated assignment route, updates the returned embedded reference, and invalidates both affected instrument dataset caches. Instrument selection remains read-only when `can_manage_access` is false.
 
@@ -186,9 +189,9 @@ deep-merged) and never 409s. The `add-api-endpoint` skill has the PATCH-vs-POST 
 
 ### Access model
 
-Exact project, instrument, sample, dataset, and generic resource-detail responses carry nullable `ResourceCapabilities` guidance for `can_edit`, `can_manage_access`, `can_change_status`, `can_transfer`, and `max_grant_role`. `GET /account/profile` also carries `AccountCapabilities` for project, instrument, sample, dataset, service-account, and create-for-others actions. General resource lists and searches leave capabilities null because no per-item ACL calculation is performed. Navigation and management screens use populated capabilities instead of inferring permissions from owner identity or cached roles, never include capabilities in write DTOs, and retain the previous role or ownership behavior only when communicating with a server that omits the field. The API remains authoritative for every mutation and all error responses remain user-visible.
+Exact project, instrument, sample, dataset, and generic resource-detail responses carry nullable `ResourceCapabilities` guidance for `can_edit`, `can_manage_access`, `can_change_status`, `can_transfer`, `can_delete`, and `max_grant_role`. `GET /account/profile` also carries `AccountCapabilities` for project, instrument, sample, dataset, service-account, and create-for-others actions. General resource lists and searches leave capabilities null because no per-item ACL calculation is performed. Navigation and management screens use populated capabilities instead of inferring permissions from owner identity or cached roles, never include capabilities in write DTOs, and retain the previous role or ownership behavior only when communicating with a server that omits the field. The API remains authoritative for every mutation and all error responses remain user-visible.
 
-Sample and dataset detail overflow menus expose Edit, Add file, Link, and thumbnail mutations only when `can_edit` is true, and expose Manage Access only when `can_manage_access` is true. Duplicate follows the matching account-level create capability. `ManageResourceAccessViewModel` loads canonical ACL rows through the repository, limits viewer through admin choices to `max_grant_role`, and keeps unsupported principal types visible but read-only. Owner grants are never changed through ACL routes, public access uses its dedicated endpoint, project writes use the returned slug, and user and service-account writes use the principal MFID. Failed refreshes retain the previous grants, and destructive confirmations stay open until the server confirms success.
+Sample and dataset detail overflow menus expose Edit, Add file, Link, and thumbnail mutations only when `can_edit` is true, expose Manage Access only when `can_manage_access` is true, and expose Request deletion only when `can_delete` is true and no deletion request is already pending. Duplicate follows the matching account-level create capability. `ManageResourceAccessViewModel` loads canonical ACL rows through the repository, limits viewer through admin choices to `max_grant_role`, and keeps unsupported principal types visible but read-only. Owner grants are never changed through ACL routes, public access uses its dedicated endpoint, project writes use the returned slug, and user and service-account writes use the principal MFID. Failed refreshes retain the previous grants, and destructive confirmations stay open until the server confirms success.
 
 `GET /projects/search` and `GET /projects/{id}` are readable by **any** authenticated user, not just
 members. Non-members get `lead` as `UserPublicRead` (no email) and a null `scientific_metadata`
@@ -206,7 +209,7 @@ asymmetry is what makes discover-search and the non-member view in `ProjectDetai
 
 `requestToJoinProject` and `reviewJoinRequest` are one-shot mutations, so they go straight to `apiClient.service.*` from the owning ViewModel. `getMyJoinRequests` goes through `CrucibleRepository` because Account and Project Detail share its account-scoped result. `getJoinRequests` also uses the repository because its pending count per project drives the lead-facing dot on Home, the Projects list, and `ProjectDetailScreen`.
 
-Authorization is what makes the bulk preload cheap. Passing `group_name` requires being that project's lead or an admin (403 otherwise), but **omitting it auto-scopes a non-admin lead to every project they lead in one call** (empty list, not 403, if they lead none). `DataSyncManager.syncAll()` therefore issues one `getJoinRequests(status = "pending")` and buckets by `groupName` client-side, writing `0` for projects with none so a resolved request clears its badge next sync.
+Join-request collections use `scope=reviewable` for review queues and `scope=submitted` for the signed-in user's requests. Optional project filtering uses `project_mfid`; requests are cursor-paginated. `DataSyncManager.syncAll()` performs one pending reviewable preload, then matches each request's project reference to the requested project identities, writing `0` for projects with none so resolved requests clear their badges.
 
 `syncAll()` runs once per session (plus a resume after an interrupted refresh); it forces the whole preload and is far too heavy for pull-to-refresh. `ProjectsListScreen`/`ProjectDetailScreen` call `fetchPendingJoinRequestCounts()` directly from their own refresh actions instead.
 
@@ -228,29 +231,35 @@ CrucibleRepository
   ├── projectObservableCache      ObservableCache<projectReference, Project> - MFID-canonical per-project detail
   │                                                                        projects via discover-search
   ├── projectMembersObservableCache  ObservableCache<projectId, List<User>>
-  ├── instrumentsObservableCache  ObservableCache<InstrumentStatus, List<Instrument>>
+  ├── instrumentsObservableCache  ObservableCache<InstrumentListKey, List<Instrument>>
   ├── instrumentObservableCache   ObservableCache<instrumentMfid, Instrument> - MFID-canonical per-instrument detail
   ├── instrumentDatasetsObservableCache  ObservableCache<instrumentMfid, InstrumentDatasetPage>
   ├── projectSamplesObservableCache      ObservableCache<projectSlug, List<Sample>>
   ├── projectDatasetsObservableCache     ObservableCache<projectSlug, List<Dataset>>
   ├── myJoinRequestsObservableCache      ObservableCache<Unit, List<JoinRequest>>  - active account
   ├── pendingJoinRequestCountObservableCache  ObservableCache<projectId, Int>  - led projects only
-  └── datasetFilesObservableCache ObservableCache<datasetUuid, List<AssociatedFile>>
+  ├── submittedDeletionRequestsObservableCache  ObservableCache<Unit, List<DeletionRequestRead>>
+  ├── reviewableDeletionRequestsObservableCache ObservableCache<Unit, List<DeletionRequestRead>>
+  ├── resourceAccessObservableCache             ObservableCache<resourceMfid, List<AccessGrant>>
+  ├── datasetFilesObservableCache ObservableCache<datasetUuid, List<AssociatedFile>>
+  └── resourceGraphObservableCache ObservableCache<String, ResourceGraphResponse>
 
 PersistentProjectCache  (disk)  - server- and account-owned project summaries and selected project replicas
 ```
 
-`projectMembersObservableCache` is fetched alongside the project itself in `ProjectDetailScreen`'s load effect and shared by the collapsing header's member count and `rememberOwnerNames`'s owner-groupby resolution, so `GET /projects/{id}/users` runs once per project. `myJoinRequestsObservableCache` backs both Account history and the non-member Project Detail status check. Failed refreshes preserve its last successful value, and `invalidateAll()` clears it during account or credential changes.
+`projectMembersObservableCache` canonicalizes known project slugs to stable project MFIDs, is fetched alongside the project itself in `ProjectDetailScreen`'s load effect, and is shared by the collapsing header's member count, `ManageProjectViewModel`, and `rememberOwnerNames`'s owner-groupby resolution so `GET /projects/{id}/users` runs once per project. `myJoinRequestsObservableCache` backs both Account history and the non-member Project Detail status check. Failed refreshes preserve its last successful value, and `invalidateAll()` clears it during account or credential changes.
 
-Instrument collections are cached independently for active, maintenance, and decommissioned status. `InstrumentListViewModel` switches among those keys without mixing responses, while dataset instrument pickers always request active fuzzy-search results. Home resolves pinned instrument MFIDs individually when they are absent from the active collection, so maintenance and decommissioned pins remain reachable.
+Instrument collections are cached independently by `InstrumentListKey(status, affiliation)` across `null` (all statuses), `active`, `maintenance`, and `decommissioned` statuses and `null` (all), `owner`, and `maintainer` affiliations. `InstrumentListViewModel` switches among those keys without mixing responses, while dataset instrument pickers always request active fuzzy-search results. Home resolves pinned instrument MFIDs individually when they are absent from the active collection, so maintenance and decommissioned pins remain reachable.
 
-Instrument dataset pages are keyed by the stable instrument MFID. The first 100 datasets load automatically, and each explicit Load more action follows one server cursor and merges that page into the cached collection without duplicate MFIDs. A refresh replaces the collection with a new first page. Project resource lists retain their full-fetch behavior. Assigned project requests use the stable project MFID with `project_scope=assigned`, then store the result under the current slug for compatibility with existing list navigation and persistence. The contextual `projectRelation` is removed before caching because it describes one request rather than the resource itself. Project Detail fetches `project_scope=shared` alongside assigned content, merges both collections by resource MFID with assigned records taking precedence, and keeps shared results in ViewModel state rather than synchronized or repository caches. Shared rows show the resource's actual assigned project and use that project slug for Crucible Web links.
+Instrument detail requests include `include_members=true` so `instrument.members` is populated alongside `instrument.role` and `capabilities`. `ManageInstrumentViewModel` manages instrument members (`viewer`, `contributor`, `editor`, `admin`) directly from `instrument.members` via `/resources/{instrument_mfid}/access/{users|projects}/{principal}`, and repository ACL mutations synchronize `instrumentObservableCache` and invalidate `instrumentsObservableCache` when an instrument's grants change.
+
+Instrument dataset pages are keyed by the stable instrument MFID. The first 100 datasets load automatically, and each explicit Load more action follows one server cursor and merges that page into the cached collection without duplicate MFIDs. When server-side dataset filters are active on Instrument Detail, `InstrumentDetailViewModel` bypasses the unfiltered repository cache and pages filtered results directly in ViewModel state while scoping dataset facet counts to the current instrument and active filters. A refresh replaces the collection with a new first page. Project resource lists retain their full-fetch behavior. Assigned project requests use the stable project MFID with `project_scope=assigned`, then store the result under the current slug for compatibility with existing list navigation and persistence. The contextual `projectRelation` is removed before caching because it describes one request rather than the resource itself. Project Detail fetches `project_scope=shared` alongside assigned content, merges both collections by resource MFID with assigned records taking precedence, and keeps shared results in ViewModel state rather than synchronized or repository caches. Shared rows show the resource's actual assigned project and use that project slug for Crucible Web links.
 
 Resource ACL rows use a bounded ten-minute `ObservableCache` keyed by resource MFID. Successful grant, revoke, publish, and unpublish mutations update that cache from canonical server responses. Public-access mutations also update the authoritative resource-detail entry in place instead of invalidating it, so linked-resource and metadata sections remain visible while the detail screen observes the change. ACL cache entries are memory-only, account-scoped by the repository cache epoch, and cleared by `invalidateAll()`.
 
 `DataSyncManager` owns project summary persistence, selected-project restoration, full synchronization, and future delta application. Home and navigation-level refreshes converge on its single-flight overview request, while `CrucibleRepository` coalesces direct project and instrument list requests from other screens. Project-specific synchronization is serialized per project. The manager depends internally on the narrow `ProjectCacheStore` contract; production adapts it to `PersistentProjectCache` with a `PlatformContext`, while host tests use an in-memory implementation. Lightweight project, sample, and dataset summaries stay separate from authoritative detail entries, so bulk or future incremental sync cannot overwrite nullable detail fields such as resource relationships, metadata, or owners. Detail observers prefer authoritative entries and fall back to live or persisted summaries when no detail is available.
 
-Persistent project files are keyed by a hash of normalized API server URL and stable account identity, so work from one server or account cannot replace another owner's replica. Selected projects, synchronization state, and persisted project contents are keyed by stable project MFID. Each replica also records the current project slug for display, navigation, and migration, while API collection filters use the stable project MFID. Legacy files without current ownership, identity, and version metadata are rejected and refreshed. Selected project contents and project summaries are stored atomically. Android uses `AtomicFile` inside the backup-excluded `project_cache` directory; iOS uses atomic `NSString.writeToFile` operations in the system Caches directory. Stopping sync removes that project's persisted lists, bulk selection retains only selected MFIDs, and sign-out, credential replacement, API server changes, or Cache settings can clear the complete disk tier. Thumbnails, associated files, member lists, full resource details, shared project-scope results, and signed download URLs are not persisted.
+Persistent project files are keyed by a hash of normalized API server URL and stable account identity, so work from one server or account cannot replace another owner's replica. Selected projects, synchronization state, and persisted project contents are keyed by stable project MFID. Each replica also records the current project slug for display, navigation, and migration, while API collection filters use the stable project MFID. Legacy files without current ownership, identity, and version metadata are rejected and refreshed. Selected project contents and project summaries are stored atomically. Android uses `AtomicFile` inside the backup-excluded `project_cache` directory; iOS uses atomic `NSString.writeToFile` operations inside the app-private `Library/project_cache` directory. Stopping sync removes that project's persisted lists, bulk selection retains only selected MFIDs, and sign-out, credential replacement, API server changes, or Cache settings can clear the complete disk tier. Thumbnails, associated files, member lists, full resource details, shared project-scope results, and signed download URLs are not persisted.
 
 Every repository network read captures the current cache epoch before starting and writes only if that epoch remains current. Credential, account, API server, and explicit cache transitions advance the epoch before clearing memory. A late response may still return to its canceled caller, but it cannot repopulate the active cache. Disk restoration and synchronization use the same epoch check, and per-owner filenames prevent an old write from replacing another account or server's file.
 
@@ -260,7 +269,7 @@ The app currently performs full sample and dataset refreshes because the API mod
 
 When the API contract is available, one logical delta response must provide a stable cursor or modification watermark plus deleted sample and dataset identifiers. The client should request changes strictly after its stored cursor, apply the complete response atomically through `DataSyncManager.applyProjectDelta()`, and persist the new cursor only with the updated replica. Missing cursors, incompatible schema versions, invalid project identity, pagination discontinuity, or server reset must call `markProjectForFullRefresh()` and use the existing full-fetch path. A failed request leaves the previous replica and cursor intact.
 
-Account-derived preferences are stored as one serialized `AccountPreferencesData` record per confirmed account identity. Profile data, history, last-visited resources, project sync selections, and project/instrument pins are unavailable while signed out and switch atomically when `activateAccount()` confirms a profile. Theme, typography, grouping, and other device-level presentation settings remain global. Legacy preference values migrate only when a stored legacy profile identifies the same account.
+Account-derived preferences are stored as one serialized `AccountPreferencesData` record per confirmed account identity. Profile data, history, last-visited resources, project sync selections, and project/instrument pins are unavailable while signed out and switch atomically when `activateAccount()` confirms a profile. `pinned_projects`, `archived_projects`, `record_recent_resources`, and Lens-namespaced `lens.pinned_instruments` / `lens.hidden_instruments` synchronize with `/account/preferences` using `ETag` and `If-Match` concurrency control, rebasing and retrying once on `412 Precondition Failed`. Recent resource history (`resourceHistory`, up to 50 items) merges with `/account/recent-resources` and records viewed samples, datasets, projects, and instruments when `record_recent_resources` is enabled. Theme, typography, grouping, and other device-level presentation settings remain global and local to the device. Legacy preference values migrate only when a stored legacy profile identifies the same account.
 
 **`fetchFileUrl(mfid)` is the one deliberate non-cache.** Signed download URLs are always fetched
 fresh - it's only called on a share/download tap, never from a preload, so there's no repeated read a
@@ -298,7 +307,7 @@ Supported sample, dataset, and instrument reads request `include_owner=true`; pr
 
 `LinkResourceViewModel` owns the Link Resource sheet's debounced name search, direct UUID resolution, and link mutation. Search failures remain distinct from valid empty results, partial search results retain a warning, and resolved targets remain available when link submission fails.
 
-`SearchViewModel` owns global name, filter, facet-suggestion, and scientific-metadata searches. It uses `collectLatest` to cancel stale criteria, runs independent category endpoints concurrently, preserves successful categories during partial failures, and reads People and Project result limits directly from `AppPreferences`. Sample and dataset collection calls use their own typed query objects with shared typed visibility and affiliation options, while anchored sibling calls use a typed direction. Filter ownership uses the stable `owner_id`; owned-by-me uses `affiliation=owner`; visibility and missing-value switches map directly to the collection query contract; picker date-time values are normalized to explicit UTC instants before collection requests. Measurement, data format, session, and sample type facets load concurrently when the filter sheet opens, retain successful categories on partial failure, and populate editable suggestion fields. Global name search remains unscoped. Link Resource search uses the source resource's expanded project MFID with `project_scope=assigned`, falling back to its legacy project slug only when an old cached record lacks the expanded reference. This preserves the existing assigned-project result boundary across project slug changes.
+`SearchViewModel` owns global name, filter, facet-suggestion, and scientific-metadata searches. It uses `collectLatest` to cancel stale criteria, runs independent category endpoints concurrently, preserves successful categories during partial failures, and reads People and Project result limits directly from `AppPreferences`. Sample and dataset collection calls use their own typed query objects with shared typed visibility and affiliation options, while anchored sibling calls use a typed direction. Filter ownership uses the stable `owner_id`; owned-by-me uses `affiliation=owner`; visibility and missing-value switches map directly to the collection query contract; picker date-time values are normalized to explicit UTC instants before collection requests. Project, measurement, data format, session, and sample type facets load concurrently when the filter sheet opens and refresh dynamically as filter selections change, passing active contextual constraints (`forFacet`) so bucket counts narrow in place while retaining successful categories on partial failure. `InstrumentDetailViewModel` reuses the same contextual dataset facet and filter sheet pattern scoped to the active instrument. Global name search remains unscoped. Link Resource search uses the source resource's expanded project MFID with `project_scope=assigned`, falling back to its legacy project slug only when an old cached record lacks the expanded reference. This preserves the existing assigned-project result boundary across project slug changes.
 
 `UserProfileViewModel` backs `UserProfileScreen`'s "Add to Project" flow. Username profile navigation resolves through the canonical exact `GET /users?username=` collection filter and rejects missing or non-unique results without calling a compatibility singleton route. The ViewModel holds the viewed user, the current user's cache-backed project list, `ProjectMembershipState`, and `AddToProjectState`. Membership checks run in parallel when the sheet opens, retain verified projects during partial failures, disable unknown projects, and retry only failed project IDs. Add-member failures remain visible and retryable, while success invalidates the shared member cache and updates the verified membership snapshot.
 
@@ -308,7 +317,7 @@ are exactly `AccountScreen`'s own edit mode, entered automatically and rendered 
 screens share the field UI (`ProfileEditFields`) and the username format regex (`USERNAME_PATTERN`,
 in `AccountViewModel.kt`). `NavGraph.kt` gates every screen (deep links included) with a top-level
 `LaunchedEffect(apiKey, userProfile)`: if the signed-in user's profile has no username or email, it
-navigates to `Screen.CompleteProfile`, whether the sign-in was ORCID or a pasted API key (both funnel
+navigates to `Screen.CompleteProfile`, whether the sign-in used the browser or a pasted API key (both funnel
 into the same `userProfile` flow this effect watches). "Skip for now" sets
 `ProfileCompletionGate.skippedThisLaunch` (a plain in-memory object, same convention as
 `DuplicateHolder`/`MetadataHolder` - never persisted, so the prompt reappears every launch until a
@@ -423,7 +432,15 @@ setup is in `dev/platform-parity.md`.
 | `DateTimeUtils.kt` | `MONTH_NAMES`, `dateGroupKey(String?)` - ISO timestamp → "Mon YYYY" |
 | `SortUtils.kt` | `SortField` enum, `SortState`, `List<T>.applySortState()` |
 | `FormatUtils.kt` | File size and date formatting plus centralized full, compact, and handle-based user identity labels |
-| `CryptoUtils.kt` | `PlatformCrypto.sha256Hex()` (expect/actual) for upload dedup |
+| `CryptoUtils.kt` | Platform SHA-256 and secure random bytes for uploads/PKCE, plus pure-Kotlin `crc32cBase64()` for GCS verification |
+| `ProjectMemberRole.kt` | Role ordering and capability predicates for project members |
+| `ProjectSlug.kt` | Shared project and instrument slug validation and generation (`ResourceSlug`) |
+| `ResourceAccess.kt` | Writable ACL principal routing, read-only grant types, and maximum grant-role helpers |
+| `ResourceLinkOperation.kt` | Parent-child direction mapping, cross-type dataset-sample mapping, and self-link validation |
+| `ResourceReference.kt` | Resolved project, instrument, and owner reference accessors with legacy fallback |
+| `SearchCoverage.kt` | Complete, partial, and total multi-endpoint search failure classification |
+| `SearchPickerConstants.kt` | Shared debounce and page-size constants for picker search |
+| `SyncSuggestions.kt` | Suggested offline-sync project selection (led and pinned union) |
 
 `fetchProjectData(projectMfid, projectSlug)` performs parallel assigned sample and dataset fetches behind a per-project MFID mutex. It is a method on `CrucibleRepository`, not a standalone utility. `DuplicateHolder.kt` lives in `ui/create/` rather than here - it is an in-memory clipboard for the duplication flow, kept next to the screens it serves.
 
@@ -436,11 +453,11 @@ A platform-agnostic interface backed by DataStore on Android and NSUserDefaults 
 | Scope | Values | Storage |
 |---|---|---|
 | Credential | API key | `SecureCredentialStore`: Android Keystore-backed AES-GCM or an iOS device-only Keychain item. The legacy `api_key` preference is removed only after verified migration. |
-| Account selection | Active account ID | Global preference used to select a hashed `account_preferences_{sha256}` record. Stable identity preference is ORCID, username, then email. |
-| Account-specific | User profile and ORCID, last visited resource, pinned and synced projects, sync setup, pinned and hidden instruments, resource history | One serialized `AccountPreferencesData` record per account. Switching or signing out replaces the active flows so data cannot leak between accounts. |
+| Account selection | Active account ID | Global preference used to select a hashed `account_preferences_{sha256}` record. Identity preference is `uniqueId` (ORCID or MFID), username, then email. |
+| Account-specific | User profile and ORCID, last visited resource, pinned, archived, and synced projects, sync setup, pinned and hidden instruments, recent-resource recording toggle (`recordRecentResources`), preferences ETag (`preferencesEtag`), and resource history | One serialized `AccountPreferencesData` record per account. Switching or signing out replaces the active flows so data cannot leak between accounts. Cross-device preferences (`pinned_projects`, `archived_projects`, `record_recent_resources`, `lens.pinned_instruments`, `lens.hidden_instruments`) and recent resource history sync with `/account/preferences` and `/account/recent-resources`. |
 | App-wide | API and Graph Explorer URLs, theme mode, accent and contrast, dynamic color, floating scan button, group-by settings, default project tab, and search result limits | Platform preference store, shared across accounts. |
 
-Pinned and synced projects are stored by stable project MFID. When an authoritative project list is available, recognized legacy slug selections are replaced with their MFIDs. Unresolved synced selections are removed because their contents cannot be refreshed, while unresolved pins remain available for a later authoritative refresh.
+Pinned, archived, and synced projects are stored by stable project MFID. When an authoritative project list is available, recognized legacy slug selections are replaced with their MFIDs. Unresolved synced selections are removed because their contents cannot be refreshed, while unresolved pins remain available for a later authoritative refresh.
 
 `HistoryItem` stores `uuid`, `name`, `timestamp`, optional `resourceType`, and optional `projectId`. The project ID is recorded when the resource is viewed rather than inferred from cache state during rendering.
 
@@ -456,9 +473,7 @@ JAVA_HOME="${JAVA_HOME:-$HOME/software/android-studio/jbr}" ./gradlew :composeAp
 
 Build CI on tag only is deliberate. `.github/workflows/release.yml` fires on a `v*.*.*` tag or `workflow_dispatch` because it is too slow for every push or PR. The lightweight `.github/workflows/api-contract.yml` check runs daily or manually against the deployed OpenAPI document, using `scripts/check-api-contract.sh`; the same script accepts a local OpenAPI file for deterministic checks.
 
-**Layout**: `app/src/commonTest/kotlin/`, mirroring the production package path
-(`data/cache/ObservableCacheTest.kt` tests `data/cache/ObservableCache.kt`). Platform-agnostic, so
-one suite covers both targets.
+**Layout**: `app/src/commonTest/kotlin/`, mirroring the production package path (`data/cache/ObservableCacheTest.kt` tests `data/cache/ObservableCache.kt`). Platform-agnostic, so one suite covers both targets.
 
 **Dependencies** (`commonTest` block in `app/build.gradle.kts`): `kotlin("test")`, `kotlinx-coroutines-test`, and Ktor's official `ktor-client-mock`. There is no general-purpose mocking library.
 
@@ -481,10 +496,14 @@ one suite covers both targets.
 | `CrucibleApiServiceOwnerExpansionTest` | Expanded-owner query coverage for typed sample, dataset, and instrument detail and list reads |
 | `CrucibleApiServiceCurrentContractTest` | Stable owner filters, richer collection filters, anchored sibling requests, cursor-paginated facets, service-account administration, thumbnail updates, canonical create identifiers, dataset instrument assignment, and degraded readiness diagnostics |
 | `CrucibleApiServiceProjectScopeTest` | Assigned and shared project-scope routing, cursor pagination, and query compatibility |
+| `CrucibleApiServicePhase2Test` | Account preferences ETag/If-Match synchronization, recent-resource history endpoints, lineage graph requests, and deletion request endpoints |
+| `CrucibleApiServicePrivilegeAndV31Test` | V3.1 privilege, capability, and administrative endpoint contract coverage |
+| `DatasetFileUploaderTest` | Signed multipart initiation, parallel parts, retry checkpoints, status pagination, completion, and post-upload failures |
 | `ProjectContentMergeTest` | Assigned and shared project resource deduplication, assigned-record precedence, shared-row marking, and partial-source failure retention |
 | `ThumbnailMutationStateTest` | Dataset- and operation-scoped thumbnail mutation progress and errors |
 | `DateTimeUtilsTest` | Offset and timezone-less filter timestamp normalization plus invalid-input preservation |
 | `ResourceSlugTest` | Shared project and instrument ID grammar plus project-only reserved values |
+| `ProjectMemberRoleTest` | Project member role hierarchy, capability checks, and display formatting |
 | `FormatUtilsTest` | `formatDateTime` timezone conversion, missing-offset fallback, compact AM/PM, null and unparseable input |
 | `ResourceLinkOperationTest` | Parent-child direction mapping, cross-type dataset-sample mapping, and self-link rejection |
 | `ResourceAccessTest` | Writable ACL principal routing, read-only grant types, and maximum grant-role enforcement |
@@ -493,12 +512,20 @@ one suite covers both targets.
 | `CreateInstrumentStateTest` | Generated instrument IDs, required-field validation, and expected V3 registration errors |
 | `ProjectMembershipStateTest` | Complete, partial, failed, and retried project membership resolution plus add-member error classification |
 | `AssociatedFileActionStateTest` | Independent Download and Share state, scoped clearing, and signed-link error classification |
+| `LinkResourceProjectSearchContextTest` | Project-scoped vs global search context transitions in resource linking |
+| `LineageGraphGroupTest` | Direct and extended grouping, relationship labels, traversal depth, restricted placeholders, and cycles |
+| `DeepLinksTest` | Crucible Web `/explore/...` URL parsing, validation, and route resolution |
 | `SyncSuggestionsTest` | Which projects are suggested (led, pinned, the union without duplicates) and their sort order |
 | `AccountPreferencesDataTest` | Account-record serialization, corruption fallback, storage-key isolation, and stable identity selection |
+| `ProjectReferenceMigrationTest` | Legacy project slug to canonical MFID migration for pinned, archived, and synced project sets |
+| `ApiBaseUrlMigrationTest` | Legacy API base URL normalization and v3 endpoint migration |
 | `PersistentProjectCacheTest` | Account and server isolation, schema migration, serialization corruption, retention, ordered delta application, tombstones, and full-refresh fallback |
 | `SingleFlightTest` | Concurrent request coalescing and recovery after a failed shared request |
 | `DataSyncManagerNetworkTest` | Atomic sample/dataset publication, partial-failure replica retention, retry, delta rejection, and authoritative full-refresh fallback |
 | `SecureCredentialManagerTest` | Credential migration, migration verification, cleanup, and failure handling |
+| `CameraPermissionRecoveryTest` | Camera permission denial and settings-recovery state transitions |
+| `ImagePickerTest` | Image picker MIME type and filename resolution |
+| `CrucibleWebUrlTest` | Crucible Web resource and project URL construction |
 
 Pure state transitions extracted from `ui/` are covered by host tests. There is no instrumented, Compose UI, screenshot, or ViewModel test suite.
 
@@ -546,8 +573,7 @@ the `actual` is a compile error.
 
 **Phantom gaps in `LazyColumn`** - see `dev/style.md`'s Spacing & layout.
 
-**iOS targets can't build on Linux.** `kotlin.native.ignoreDisabledTargets=true` in
-`gradle.properties` suppresses the warnings; build for iOS on macOS only.
+**iOS Kotlin compilation is not a device validation.** This Linux toolchain can run `:composeApp:compileKotlinIosSimulatorArm64`; framework linking, Swift compilation, signing, and a runnable app require macOS/Xcode.
 
 ---
 

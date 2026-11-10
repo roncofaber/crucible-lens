@@ -7,23 +7,23 @@ description: Add or change a Crucible API endpoint, request or response model, p
 
 ## Service layer
 
-Add the method in `data/api/CrucibleApiService.kt` and wrap it with `safeCall` so non-2xx responses become `ApiResult.Error` values. The shared client uses `expectSuccess = true`; do not bypass that behavior.
+Add the method in `data/api/CrucibleApiService.kt` and wrap it with `safeCall` so non-2xx responses become `ApiResult.Error` values. Encode every interpolated URL path segment with `.encodeURLPathPart()`. The shared client uses `expectSuccess = true`; do not bypass that behavior.
 
 ```kotlin
 suspend fun getWidget(widgetId: String): ApiResult<Widget> = safeCall {
-    client.get("$baseUrl/widgets/$widgetId").body()
+    client.get("$baseUrl/widgets/${widgetId.encodeURLPathPart()}").body()
 }
 ```
 
-Send `Authorization: Bearer {apiKey}` on authenticated requests. Handle both `ApiResult.Success` and `ApiResult.Error` at call sites.
+Use the service's `authHeaders()` for Bearer API-key authorization and privilege mode. Handle both `ApiResult.Success` and `ApiResult.Error` at call sites.
 
 Choose pagination from the endpoint response:
 
 | Response | Helper |
 |---|---|
 | Offset and limit list | `fetchAllPages` |
-| Sample or dataset keyset cursor list | `fetchAllPagesCursor` |
-| Flat search result | No pagination helper |
+| Keyset cursor list (samples, datasets, projects, instruments, join/deletion requests) | `fetchAllPagesCursor` |
+| Intentionally bounded search | Decode the paginated envelope and use `items`; no all-pages helper |
 
 Use explicit `@SerialName` values for wire fields that must remain stable, including single-word names whose Kotlin property might later be renamed.
 
@@ -32,14 +32,14 @@ Use explicit `@SerialName` values for wire fields that must remain stable, inclu
 Sample and dataset create/update DTOs do not accept `scientific_metadata`; the server silently drops it. Create and edit flows therefore make a structural request and a separate metadata request.
 
 - Metadata `POST` and `PATCH` return `ApiResult<JsonObject>`, not `ApiResult<Unit>`.
-- On create, use a plain metadata `POST`.
+- On create, use a plain metadata `POST`. Record the created resource's `uniqueId` after the structural `POST` succeeds so retrying a failed metadata write updates the existing resource instead of creating a duplicate.
 - On edit, use `diffMetadataWrite` from `ui/common/MetadataEditor.kt`.
 - If no key was deleted, `PATCH` only the changed top-level keys.
 - If a key was deleted, `POST ?overwrite=true` with the complete object because `PATCH` cannot express deletion.
 
 ## Repository and cache
 
-Use `CrucibleRepository` for data that should be cached or observed by multiple consumers. Back it with `ObservableCache`, using `Unit` with `maxSize = 1` for a whole collection or an entity ID for per-entity data. Let `ObservableCache` own TTL and LRU behavior.
+Use `CrucibleRepository` for data that should be cached or observed by multiple consumers. Back it with `ObservableCache`, using `Unit` with `maxSize = 1` for a whole collection or an entity ID for per-entity data. Let `ObservableCache` own TTL and LRU behavior. Capture `captureCacheEpoch()` before starting any asynchronous network read or mutation in `CrucibleRepository` or `DataSyncManager`, and guard cache writes with `isCacheEpochCurrent(epoch)`.
 
 Expose observation when screens must react to cache updates. Do not copy an observed repository object into long-lived Compose state.
 

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
 import crucible.lens.data.api.ApiResult
 import crucible.lens.data.model.Dataset
+import crucible.lens.data.model.DeletionReviewDecision
 import crucible.lens.data.model.ThumbnailUpdateRequest
 import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.data.repository.ResourceResult
@@ -32,6 +33,13 @@ sealed class DeletionRequestSubmissionState {
     object Submitting : DeletionRequestSubmissionState()
     data class Submitted(val resourceId: String) : DeletionRequestSubmissionState()
     data class Error(val message: String) : DeletionRequestSubmissionState()
+}
+
+sealed class DeletionRequestReviewState {
+    object Idle : DeletionRequestReviewState()
+    object Submitting : DeletionRequestReviewState()
+    data class Reviewed(val resourceId: String, val deleted: Boolean) : DeletionRequestReviewState()
+    data class Error(val message: String) : DeletionRequestReviewState()
 }
 
 enum class AssociatedFileAction { DOWNLOAD, SHARE }
@@ -90,6 +98,7 @@ class ResourceDetailViewModel(
     // cancels any in-flight request for the previous one.
     private var activeFetchJob: Job? = null
     private var deletionRequestSubmissionJob: Job? = null
+    private var deletionRequestReviewJob: Job? = null
     private val associatedFileActionJobs = mutableMapOf<AssociatedFileActionKey, Job>()
     private val thumbnailMutationJobs = mutableMapOf<ThumbnailMutationKey, Job>()
 
@@ -98,6 +107,9 @@ class ResourceDetailViewModel(
 
     private val _deletionRequestSubmissionState = MutableStateFlow<DeletionRequestSubmissionState>(DeletionRequestSubmissionState.Idle)
     val deletionRequestSubmissionState: StateFlow<DeletionRequestSubmissionState> = _deletionRequestSubmissionState.asStateFlow()
+
+    private val _deletionRequestReviewState = MutableStateFlow<DeletionRequestReviewState>(DeletionRequestReviewState.Idle)
+    val deletionRequestReviewState: StateFlow<DeletionRequestReviewState> = _deletionRequestReviewState.asStateFlow()
 
     private val _associatedFileActionStates = MutableStateFlow<Map<AssociatedFileActionKey, AssociatedFileActionState>>(emptyMap())
     val associatedFileActionStates: StateFlow<Map<AssociatedFileActionKey, AssociatedFileActionState>> =
@@ -203,6 +215,8 @@ class ResourceDetailViewModel(
     fun reset() {
         deletionRequestSubmissionJob?.cancel()
         deletionRequestSubmissionJob = null
+        deletionRequestReviewJob?.cancel()
+        deletionRequestReviewJob = null
         associatedFileActionJobs.values.forEach { it.cancel() }
         associatedFileActionJobs.clear()
         thumbnailMutationJobs.values.forEach { it.cancel() }
@@ -210,6 +224,7 @@ class ResourceDetailViewModel(
         _associatedFileActionStates.value = emptyMap()
         _thumbnailMutationStates.value = emptyMap()
         _deletionRequestSubmissionState.value = DeletionRequestSubmissionState.Idle
+        _deletionRequestReviewState.value = DeletionRequestReviewState.Idle
         _uiState.value = UiState.Idle
     }
 
@@ -309,7 +324,7 @@ class ResourceDetailViewModel(
         _deletionRequestSubmissionState.value = DeletionRequestSubmissionState.Submitting
         deletionRequestSubmissionJob = viewModelScope.launch {
             try {
-                when (val result = apiClient.service.requestDeletion(
+                when (val result = repository.requestDeletion(
                     resourceId = resourceId,
                     reason = reason.trim().ifBlank { null }
                 )) {
@@ -341,6 +356,53 @@ class ResourceDetailViewModel(
         _deletionRequestSubmissionState.value = DeletionRequestSubmissionState.Idle
     }
 
+    fun reviewDeletionRequest(
+        requestId: Int,
+        resourceId: String,
+        decision: DeletionReviewDecision,
+        reviewerNotes: String?
+    ) {
+        if (_deletionRequestReviewState.value is DeletionRequestReviewState.Submitting) return
+        _deletionRequestReviewState.value = DeletionRequestReviewState.Submitting
+        deletionRequestReviewJob = viewModelScope.launch {
+            try {
+                when (val result = repository.reviewDeletionRequest(
+                    requestId = requestId,
+                    status = decision,
+                    reviewerNotes = reviewerNotes?.trim()?.ifBlank { null }
+                )) {
+                    is ApiResult.Success -> {
+                        val deleted = decision == DeletionReviewDecision.Approved && result.data.status == "approved"
+                        _deletionRequestReviewState.value = DeletionRequestReviewState.Reviewed(
+                            resourceId = resourceId,
+                            deleted = deleted
+                        )
+                    }
+                    is ApiResult.Error -> {
+                        _deletionRequestReviewState.value = DeletionRequestReviewState.Error(
+                            when (result.code) {
+                                403 -> "You do not have permission to review this deletion request"
+                                409 -> "This deletion request was already reviewed or is blocked"
+                                else -> "Could not submit review (${result.code})"
+                            }
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _deletionRequestReviewState.value = DeletionRequestReviewState.Error(
+                    "Connection error. Check your network and try again"
+                )
+            }
+        }
+    }
+
+    fun clearDeletionRequestReview() {
+        if (_deletionRequestReviewState.value is DeletionRequestReviewState.Submitting) return
+        _deletionRequestReviewState.value = DeletionRequestReviewState.Idle
+    }
+
     fun refreshResource(uuid: String) {
         activeFetchJob?.cancel()
         // Pause background sync so the user-initiated refresh gets uncontested network access.
@@ -355,19 +417,12 @@ class ResourceDetailViewModel(
             val isPrimary = current is UiState.Success && current.uuid == trimmedUuid
             _uiState.update { if (it is UiState.Success) it.copy(isRefreshing = true) else it }
             try {
-                // forceRefresh (not invalidate-then-fetch) keeps serving the existing cached
-                // resource/thumbnails to every observer until the fresh result lands, so
-                // links/metadata/thumbnail-gated cards never collapse and pop back in mid-refresh.
                 when (val result = repository.fetchResourceByUuid(trimmedUuid, forceRefresh = true)) {
                     is ResourceResult.Success -> {
                         if (result.resource is Dataset) {
                             repository.fetchThumbnails(trimmedUuid, forceRefresh = true)
+                            repository.fetchDatasetFiles(trimmedUuid, forceRefresh = true)
                         }
-                        // isPrimary distinguishes refreshing the currently-displayed resource
-                        // from refreshing a sibling reached via the pager — either way the
-                        // fresh data lands in the repository's cache and every page observing
-                        // this uuid picks it up automatically; only the primary case updates
-                        // this ViewModel's own uiState.
                         if (isPrimary) _uiState.value = UiState.Success(trimmedUuid)
                     }
                     is ResourceResult.Error -> if (isPrimary) _uiState.value = UiState.Error(result.message)
@@ -376,7 +431,6 @@ class ResourceDetailViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Timeout or network failure — error state (if primary) was set above
             } finally {
                 _uiState.update { if (it is UiState.Success) it.copy(isRefreshing = false) else it }
                 val context = lastSyncContext

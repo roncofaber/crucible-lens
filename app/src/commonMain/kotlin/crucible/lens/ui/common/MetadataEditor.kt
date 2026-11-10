@@ -10,6 +10,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -21,6 +22,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+
+val NullableJsonObjectSaver: Saver<JsonObject?, String> = Saver(
+    save = { it?.toString() ?: "" },
+    restore = { if (it.isBlank()) null else runCatching { it.parseAsJsonObject() }.getOrNull() }
+)
 
 /**
  * Structured key-value metadata editor.
@@ -76,8 +82,8 @@ fun MetadataEditor(
                     }
                 }
                 IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(28.dp)) {
-                    AppIcon(
-                        if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                    ExpandChevron(
+                        expanded = expanded,
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -86,8 +92,8 @@ fun MetadataEditor(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = expandVertically(StandardSizeAnim) + fadeIn(EffectsDefaultSpring),
+                exit = shrinkVertically(StandardSizeAnim) + fadeOut(EffectsDefaultSpring)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (entries.isEmpty()) {
@@ -170,7 +176,7 @@ fun Map<String, *>.toMetadataEntries(): List<Pair<String, String>> =
  * Convert the editable list back to a JSON object for submission, dropping blank keys.
  *
  * Returns JsonObject({}) for an empty list rather than null so that PATCH requests
- * explicitly send an empty object — telling the server to clear existing metadata —
+ * explicitly send an empty object - telling the server to clear existing metadata -
  * instead of omitting the field (which kotlinx.serialization does for null with
  * encodeDefaults=false, causing the server to silently ignore the update).
  */
@@ -224,8 +230,8 @@ fun mergeMetadataEntries(
 /**
  * How to write an edited metadata object back to the server, decided by [diffMetadataWrite].
  * PATCH (server-side shallow merge) is preferred whenever possible since it only touches the
- * top-level keys that actually changed — a concurrent edit to any other key survives. POST with
- * overwrite is only used when PATCH cannot express the edit (a key deletion — a missing key in a
+ * top-level keys that actually changed - a concurrent edit to any other key survives. POST with
+ * overwrite is only used when PATCH cannot express the edit (a key deletion - a missing key in a
  * PATCH body means "leave alone", not "remove").
  */
 sealed class MetadataWrite {

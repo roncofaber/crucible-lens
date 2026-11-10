@@ -163,6 +163,61 @@ class CrucibleRepositoryTest {
     }
 
     @Test
+    fun resourceMutationResponseClearsStaleNestedObjectsWhenIdsChange() {
+        val repository = CrucibleRepository(ApiClient())
+        val oldOwner = crucible.lens.data.model.User(uniqueId = "0000-0001", username = "old-owner")
+        val oldProject = crucible.lens.data.model.ProjectReference(uniqueId = "mfid-proj-1", projectId = "proj-1", title = "Project 1")
+        val oldInstrument = crucible.lens.data.model.InstrumentReference(
+            uniqueId = "mfid-inst-1",
+            instrumentId = "inst-1",
+            instrumentName = "Instrument 1"
+        )
+        repository.cacheResource(
+            "dataset-1",
+            Dataset(
+                uniqueId = "dataset-1",
+                datasetName = "Before",
+                ownerOrcid = "0000-0001",
+                owner = oldOwner,
+                projectId = "proj-1",
+                project = oldProject,
+                instrumentId = "inst-1",
+                instrument = oldInstrument
+            )
+        )
+
+        repository.cacheResource(
+            "dataset-1",
+            Dataset(
+                uniqueId = "dataset-1",
+                datasetName = "After",
+                ownerOrcid = "0000-0002",
+                owner = null,
+                projectId = "proj-2",
+                project = null,
+                instrumentId = "inst-2",
+                instrument = null
+            )
+        )
+
+        val updated = repository.getCachedResource("dataset-1") as Dataset
+        assertNull(updated.owner)
+        assertNull(updated.project)
+        assertNull(updated.instrument)
+    }
+
+    @Test
+    fun pendingJoinRequestCountCanBeObservedAndInvalidated() = runTest {
+        val repository = CrucibleRepository(ApiClient())
+        assertNull(repository.observeDatasetFiles("dataset-1").first())
+
+        repository.setPendingJoinRequestCount("proj-1", 3)
+        assertEquals(3, repository.observePendingJoinRequestCount("proj-1").first())
+        repository.invalidatePendingJoinRequestCount("proj-1")
+        assertNull(repository.getCachedPendingJoinRequestCount("proj-1"))
+    }
+
+    @Test
     fun liveProjectSummariesTakePrecedenceUnderCanonicalMfidKey() = runTest {
         val repository = CrucibleRepository(ApiClient())
         val projectMfid = "01k4abcdefghjkmnpqrstvwxyz"

@@ -1,5 +1,6 @@
 package crucible.lens.data.api
 
+import crucible.lens.data.model.PrivilegeMode
 import crucible.lens.data.preferences.AppPreferences
 import crucible.lens.platform.isDebugBuild
 import io.ktor.client.HttpClient
@@ -10,6 +11,9 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.logging.LogLevel
 import io.ktor.client.plugins.logging.Logging
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 
 class ApiClient private constructor(engine: HttpClientEngine?) {
@@ -19,13 +23,20 @@ class ApiClient private constructor(engine: HttpClientEngine?) {
         internal fun withEngine(engine: HttpClientEngine): ApiClient = ApiClient(engine)
     }
 
+    @kotlin.concurrent.Volatile
     private var apiKey: String = ""
+    @kotlin.concurrent.Volatile
     private var baseUrl: String = AppPreferences.DEFAULT_API_BASE_URL
+    @kotlin.concurrent.Volatile
     private var _service: CrucibleApiService? = null
+
+    private val _privilegeMode = MutableStateFlow(PrivilegeMode.Normal)
+    val privilegeMode: StateFlow<PrivilegeMode> = _privilegeMode.asStateFlow()
 
     fun setApiKey(key: String) {
         if (apiKey == key) return
         apiKey = key
+        _privilegeMode.value = PrivilegeMode.Normal
         _service = null // Force recreation with new API key
     }
 
@@ -33,7 +44,14 @@ class ApiClient private constructor(engine: HttpClientEngine?) {
         val normalized = url.trim().trimEnd('/') + "/"
         if (baseUrl == normalized) return
         baseUrl = normalized
+        _privilegeMode.value = PrivilegeMode.Normal
         _service = null // Force recreation with new URL
+    }
+
+    fun setPrivilegeMode(mode: PrivilegeMode) {
+        if (_privilegeMode.value == mode) return
+        _privilegeMode.value = mode
+        _service?.privilegeMode = mode
     }
 
     fun getBaseUrl() = baseUrl
@@ -78,10 +96,7 @@ class ApiClient private constructor(engine: HttpClientEngine?) {
     }
 
     val service: CrucibleApiService
-        get() {
-            if (_service == null) {
-                _service = CrucibleApiService(httpClient, gcsClient, baseUrl, apiKey)
-            }
-            return requireNotNull(_service)
+        get() = _service ?: CrucibleApiService(httpClient, gcsClient, baseUrl, apiKey, _privilegeMode.value).also {
+            _service = it
         }
 }

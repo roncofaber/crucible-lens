@@ -144,7 +144,9 @@ class ProjectDetailViewModel(
         forceRefresh: Boolean = false
     ) {
         if (target == currentTarget && accountId == currentAccountId && isSynced == currentIsSynced && !forceRefresh &&
-            _loadState.value is LoadState.Success) return
+            _loadState.value is LoadState.Success &&
+            repository.getCachedProjectSamples(target.projectSlug) != null &&
+            repository.getCachedProjectDatasets(target.projectSlug) != null) return
         currentTarget = target
         currentAccountId = accountId
         currentIsSynced = isSynced
@@ -226,7 +228,7 @@ class ProjectDetailViewModel(
             val cached = repository.getCachedMyJoinRequests()
             if (!forceRefresh && cached != null) {
                 _joinRequestState.value = ProjectJoinRequestState.Ready(
-                    cached.find { it.groupName == projectId && it.status == "pending" }
+                    cached.find { it.belongsToProject(projectId) && it.status == "pending" }
                 )
                 return@launch
             }
@@ -235,7 +237,7 @@ class ProjectDetailViewModel(
             try {
                 when (val result = repository.fetchMyJoinRequests(forceRefresh = forceRefresh)) {
                     is ApiResult.Success -> _joinRequestState.value = ProjectJoinRequestState.Ready(
-                        result.data.find { it.groupName == projectId && it.status == "pending" }
+                        result.data.find { it.belongsToProject(projectId) && it.status == "pending" }
                     )
                     is ApiResult.Error -> _joinRequestState.value = if (previous != null) {
                         previous.copy(refreshError = "Could not refresh request status (${result.code})")

@@ -4,14 +4,32 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
 import crucible.lens.data.api.ApiResult
+import crucible.lens.data.model.AccessGrant
+import crucible.lens.data.model.AccessPrincipalKind
+import crucible.lens.data.model.AccessPrincipalType
 import crucible.lens.data.model.Instrument
 import crucible.lens.data.model.InstrumentStatus
 import crucible.lens.data.model.InstrumentUpdateRequest
+import crucible.lens.data.model.ResourceGrantRole
 import crucible.lens.data.model.User
 import crucible.lens.data.repository.CrucibleRepository
+import crucible.lens.data.util.SEARCH_DEBOUNCE_MS
+import crucible.lens.data.util.SEARCH_MIN_QUERY_LENGTH
+import crucible.lens.data.util.accessGrantComparator
+import crucible.lens.data.util.accessGrantMutationTarget
+import crucible.lens.data.util.allowedGrantRoles
 import crucible.lens.data.util.allowsEdit
 import crucible.lens.data.util.allowsTransfer
+import crucible.lens.data.util.asGrantRole
 import crucible.lens.data.util.instrumentSlugValidationError
+import crucible.lens.ui.access.AccessCandidate
+import crucible.lens.ui.access.AccessCandidateType
+import crucible.lens.ui.access.AddAccessState
+import crucible.lens.ui.access.EditAccessState
+import crucible.lens.ui.access.RemoveAccessState
+import crucible.lens.ui.access.accessError
+import crucible.lens.ui.access.projectCandidate
+import crucible.lens.ui.access.userCandidate
 import crucible.lens.ui.common.OwnershipTransferDraft
 import crucible.lens.ui.common.OwnershipTransferState
 import crucible.lens.ui.common.ResourceRenameState
@@ -31,6 +49,12 @@ sealed class InstrumentManageState {
         val canManageAccess: Boolean get() = instrument.capabilities?.canManageAccess == true
         val canChangeStatus: Boolean get() = instrument.capabilities?.canChangeStatus == true
         val canTransfer: Boolean get() = instrument.capabilities.allowsTransfer(isOwner)
+        val allowedGrantRoles: List<ResourceGrantRole> get() = allowedGrantRoles(instrument.capabilities?.maxGrantRole)
+        val members: List<AccessGrant>
+            get() = instrument.members
+                .orEmpty()
+                .filterNot { it.principalType == AccessPrincipalType.Public }
+                .sortedWith(accessGrantComparator)
     }
     data class Error(val message: String) : InstrumentManageState()
 }
@@ -47,7 +71,7 @@ sealed class InstrumentEditState {
         val otherId: String,
         val otherIdSource: String
     ) : InstrumentEditState()
-    object Saving : InstrumentEditState()
+    data class Saving(val draft: Editing) : InstrumentEditState()
     data class SaveError(val draft: Editing, val message: String) : InstrumentEditState()
 }
 
@@ -112,10 +136,20 @@ class ManageInstrumentViewModel(
     private val _serviceAccountRemovalState = MutableStateFlow<ServiceAccountRemovalState>(ServiceAccountRemovalState.Idle)
     val serviceAccountRemovalState: StateFlow<ServiceAccountRemovalState> = _serviceAccountRemovalState.asStateFlow()
 
+    private val _memberAddState = MutableStateFlow<AddAccessState?>(null)
+    val memberAddState: StateFlow<AddAccessState?> = _memberAddState.asStateFlow()
+
+    private val _memberEditState = MutableStateFlow<EditAccessState?>(null)
+    val memberEditState: StateFlow<EditAccessState?> = _memberEditState.asStateFlow()
+
+    private val _memberRemoveState = MutableStateFlow<RemoveAccessState?>(null)
+    val memberRemoveState: StateFlow<RemoveAccessState?> = _memberRemoveState.asStateFlow()
+
     private var instrumentId: String = ""
     private var currentUserId: String? = null
     private var ownershipSearchJob: Job? = null
     private var serviceAccountSearchJob: Job? = null
+    private var memberSearchJob: Job? = null
 
     fun init(instrumentId: String, currentUserId: String?) {
         this.instrumentId = instrumentId
@@ -126,14 +160,20 @@ class ManageInstrumentViewModel(
     fun load() {
         viewModelScope.launch {
             _state.value = InstrumentManageState.Loading
-            when (val result = repository.fetchInstrument(instrumentId, forceRefresh = true)) {
-                is ApiResult.Success -> {
-                    setLoaded(result.data)
-                    if ((state.value as? InstrumentManageState.Loaded)?.canManageAccess == true) {
-                        loadServiceAccounts()
+            try {
+                when (val result = repository.fetchInstrument(instrumentId, forceRefresh = true)) {
+                    is ApiResult.Success -> {
+                        setLoaded(result.data)
+                        if ((state.value as? InstrumentManageState.Loaded)?.canManageAccess == true) {
+                            loadServiceAccounts()
+                        }
                     }
+                    is ApiResult.Error -> _state.value = InstrumentManageState.Error("Could not load instrument (${result.code})")
                 }
-                is ApiResult.Error -> _state.value = InstrumentManageState.Error("Could not load instrument (${result.code})")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _state.value = InstrumentManageState.Error("Connection error. Check your network and try again")
             }
         }
     }
@@ -174,35 +214,42 @@ class ManageInstrumentViewModel(
             _editState.value = InstrumentEditState.SaveError(draft, "Name and location are required")
             return
         }
-        _editState.value = InstrumentEditState.Saving
+        _editState.value = InstrumentEditState.Saving(draft)
         viewModelScope.launch {
-            val result = apiClient.service.updateInstrument(
-                instrumentId,
-                InstrumentUpdateRequest(
-                    instrumentName = draft.name.trim().ifBlank { null },
-                    instrumentType = draft.type.trim().ifBlank { null },
-                    manufacturer = draft.manufacturer.trim().ifBlank { null },
-                    model = draft.model.trim().ifBlank { null },
-                    location = draft.location.trim().ifBlank { null },
-                    description = draft.description.trim().ifBlank { null },
-                    otherId = draft.otherId.trim().ifBlank { null },
-                    otherIdSource = draft.otherIdSource.trim().ifBlank { null }
-                )
-            )
-            when (result) {
-                is ApiResult.Success -> {
-                    repository.invalidateInstruments()
-                    repository.invalidateInstrument(instrumentId)
-                    val previous = (_state.value as? InstrumentManageState.Loaded)?.instrument
-                    setLoaded(
-                        result.data.copy(
-                            owner = result.data.owner ?: previous?.owner,
-                            capabilities = result.data.capabilities ?: previous?.capabilities
-                        )
+            try {
+                val result = apiClient.service.updateInstrument(
+                    instrumentId,
+                    InstrumentUpdateRequest(
+                        instrumentName = draft.name.trim().ifBlank { null },
+                        instrumentType = draft.type.trim().ifBlank { null },
+                        manufacturer = draft.manufacturer.trim().ifBlank { null },
+                        model = draft.model.trim().ifBlank { null },
+                        location = draft.location.trim().ifBlank { null },
+                        description = draft.description.trim().ifBlank { null },
+                        otherId = draft.otherId.trim().ifBlank { null },
+                        otherIdSource = draft.otherIdSource.trim().ifBlank { null }
                     )
-                    _editState.value = InstrumentEditState.Idle
+                )
+                when (result) {
+                    is ApiResult.Success -> {
+                        val previous = (_state.value as? InstrumentManageState.Loaded)?.instrument
+                        val updated = result.data.copy(
+                            owner = result.data.owner ?: previous?.owner,
+                            capabilities = result.data.capabilities ?: previous?.capabilities,
+                            role = result.data.role ?: previous?.role,
+                            members = result.data.members ?: previous?.members
+                        )
+                        repository.invalidateInstruments()
+                        repository.cacheInstrumentDetail(updated)
+                        setLoaded(updated)
+                        _editState.value = InstrumentEditState.Idle
+                    }
+                    is ApiResult.Error -> _editState.value = InstrumentEditState.SaveError(draft, editError(result.code))
                 }
-                is ApiResult.Error -> _editState.value = InstrumentEditState.SaveError(draft, editError(result.code))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _editState.value = InstrumentEditState.SaveError(draft, "Connection error. Try again")
             }
         }
     }
@@ -243,14 +290,15 @@ class ManageInstrumentViewModel(
             try {
                 when (val result = apiClient.service.updateInstrument(instrumentId, InstrumentUpdateRequest(instrumentId = newSlug))) {
                     is ApiResult.Success -> {
-                        repository.invalidateInstruments()
-                        repository.invalidateInstrument(instrumentId)
-                        setLoaded(
-                            result.data.copy(
-                                owner = result.data.owner ?: instrument.owner,
-                                capabilities = result.data.capabilities ?: instrument.capabilities
-                            )
+                        val updated = result.data.copy(
+                            owner = result.data.owner ?: instrument.owner,
+                            capabilities = result.data.capabilities ?: instrument.capabilities,
+                            role = result.data.role ?: instrument.role,
+                            members = result.data.members ?: instrument.members
                         )
+                        repository.invalidateInstruments()
+                        repository.cacheInstrumentDetail(updated)
+                        setLoaded(updated)
                         _renameState.value = ResourceRenameState.Success(result.data.instrumentId ?: newSlug)
                     }
                     is ApiResult.Error -> _renameState.value = ResourceRenameState.Editing(newSlug, renameError(result.code))
@@ -317,6 +365,240 @@ class ManageInstrumentViewModel(
         if (_statusState.value is InstrumentStatusState.Success) {
             _statusState.value = InstrumentStatusState.Idle
         }
+    }
+
+    fun showAddMember() {
+        val loaded = _state.value as? InstrumentManageState.Loaded ?: return
+        if (!loaded.canManageAccess || loaded.allowedGrantRoles.isEmpty()) return
+        val defaultRole = loaded.allowedGrantRoles.firstOrNull { it == ResourceGrantRole.Editor }
+            ?: loaded.allowedGrantRoles.first()
+        _memberAddState.value = AddAccessState(role = defaultRole)
+    }
+
+    fun dismissAddMember() {
+        if (_memberAddState.value?.isSaving != true) {
+            memberSearchJob?.cancel()
+            _memberAddState.value = null
+        }
+    }
+
+    fun selectMemberCandidateType(type: AccessCandidateType) {
+        memberSearchJob?.cancel()
+        _memberAddState.value = _memberAddState.value?.copy(
+            candidateType = type,
+            query = "",
+            candidates = emptyList(),
+            selected = null,
+            isSearching = false,
+            searchError = null,
+            saveError = null
+        )
+    }
+
+    fun updateMemberCandidateQuery(query: String) {
+        val current = _memberAddState.value ?: return
+        memberSearchJob?.cancel()
+        _memberAddState.value = current.copy(
+            query = query,
+            candidates = emptyList(),
+            selected = null,
+            isSearching = false,
+            searchError = null,
+            saveError = null
+        )
+        if (query.length < SEARCH_MIN_QUERY_LENGTH) return
+        searchMemberCandidates(query, current.candidateType)
+    }
+
+    fun retryMemberCandidateSearch() {
+        val current = _memberAddState.value ?: return
+        if (current.query.length < SEARCH_MIN_QUERY_LENGTH) return
+        memberSearchJob?.cancel()
+        searchMemberCandidates(current.query, current.candidateType)
+    }
+
+    fun selectMemberCandidate(candidate: AccessCandidate) {
+        memberSearchJob?.cancel()
+        _memberAddState.value = _memberAddState.value?.copy(
+            query = candidate.requestReference,
+            candidates = listOf(candidate),
+            selected = candidate,
+            isSearching = false,
+            searchError = null,
+            saveError = null
+        )
+    }
+
+    fun selectAddMemberRole(role: ResourceGrantRole) {
+        val allowed = (_state.value as? InstrumentManageState.Loaded)?.allowedGrantRoles.orEmpty()
+        if (role !in allowed) return
+        _memberAddState.value = _memberAddState.value?.copy(role = role, saveError = null)
+    }
+
+    fun addMember() {
+        val current = _memberAddState.value ?: return
+        val candidate = current.selected ?: return
+        if (current.isSaving) return
+        _memberAddState.value = current.copy(isSaving = true, saveError = null)
+        val kind = when (current.candidateType) {
+            AccessCandidateType.User -> AccessPrincipalKind.Users
+            AccessCandidateType.Project -> AccessPrincipalKind.Projects
+        }
+        viewModelScope.launch {
+            try {
+                when (val result = repository.setResourceAccess(instrumentId, kind, candidate.requestReference, current.role)) {
+                    is ApiResult.Success -> {
+                        syncInstrumentFromCache()
+                        _memberAddState.value = null
+                    }
+                    is ApiResult.Error -> _memberAddState.value = current.copy(
+                        isSaving = false,
+                        saveError = accessError(result.code, "grant access")
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _memberAddState.value = current.copy(
+                    isSaving = false,
+                    saveError = "Connection error. Try again"
+                )
+            }
+        }
+    }
+
+    fun editMemberGrant(grant: AccessGrant) {
+        val loaded = _state.value as? InstrumentManageState.Loaded ?: return
+        val role = grant.permission.asGrantRole() ?: return
+        if (!loaded.canManageAccess || accessGrantMutationTarget(grant) == null || role !in loaded.allowedGrantRoles) return
+        _memberEditState.value = EditAccessState(grant, role)
+    }
+
+    fun selectEditMemberRole(role: ResourceGrantRole) {
+        val allowed = (_state.value as? InstrumentManageState.Loaded)?.allowedGrantRoles.orEmpty()
+        if (role !in allowed) return
+        _memberEditState.value = _memberEditState.value?.copy(role = role, error = null)
+    }
+
+    fun saveEditedMemberGrant() {
+        val current = _memberEditState.value ?: return
+        val target = accessGrantMutationTarget(current.grant) ?: return
+        if (current.isSaving) return
+        _memberEditState.value = current.copy(isSaving = true, error = null)
+        viewModelScope.launch {
+            try {
+                when (val result = repository.setResourceAccess(instrumentId, target.kind, target.principal, current.role)) {
+                    is ApiResult.Success -> {
+                        syncInstrumentFromCache()
+                        _memberEditState.value = null
+                    }
+                    is ApiResult.Error -> _memberEditState.value = current.copy(
+                        isSaving = false,
+                        error = accessError(result.code, "change access")
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _memberEditState.value = current.copy(
+                    isSaving = false,
+                    error = "Connection error. Try again"
+                )
+            }
+        }
+    }
+
+    fun dismissEditMemberGrant() {
+        if (_memberEditState.value?.isSaving != true) _memberEditState.value = null
+    }
+
+    fun requestRemoveMemberGrant() {
+        val grant = _memberEditState.value?.grant ?: return
+        if (accessGrantMutationTarget(grant) == null) return
+        _memberRemoveState.value = RemoveAccessState(grant)
+    }
+
+    fun confirmRemoveMemberGrant() {
+        val current = _memberRemoveState.value ?: return
+        if (current.isRemoving) return
+        _memberRemoveState.value = current.copy(isRemoving = true, error = null)
+        viewModelScope.launch {
+            try {
+                when (val result = repository.revokeResourceAccess(instrumentId, current.grant)) {
+                    is ApiResult.Success -> {
+                        syncInstrumentFromCache()
+                        _memberRemoveState.value = null
+                        _memberEditState.value = null
+                    }
+                    is ApiResult.Error -> _memberRemoveState.value = current.copy(
+                        isRemoving = false,
+                        error = accessError(result.code, "remove access")
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _memberRemoveState.value = current.copy(
+                    isRemoving = false,
+                    error = "Connection error. Try again"
+                )
+            }
+        }
+    }
+
+    fun dismissRemoveMemberGrant() {
+        if (_memberRemoveState.value?.isRemoving != true) _memberRemoveState.value = null
+    }
+
+    private fun searchMemberCandidates(query: String, type: AccessCandidateType) {
+        _memberAddState.value = _memberAddState.value?.copy(isSearching = true)
+        memberSearchJob = viewModelScope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            try {
+                val candidates = when (type) {
+                    AccessCandidateType.User -> when (val result = apiClient.service.searchUsers(query)) {
+                        is ApiResult.Success -> result.data.mapNotNull(::userCandidate)
+                        is ApiResult.Error -> {
+                            _memberAddState.value = _memberAddState.value?.copy(
+                                candidates = emptyList(),
+                                isSearching = false,
+                                searchError = accessError(result.code, "search")
+                            )
+                            return@launch
+                        }
+                    }
+                    AccessCandidateType.Project -> when (val result = apiClient.service.searchProjects(query)) {
+                        is ApiResult.Success -> result.data.map(::projectCandidate)
+                        is ApiResult.Error -> {
+                            _memberAddState.value = _memberAddState.value?.copy(
+                                candidates = emptyList(),
+                                isSearching = false,
+                                searchError = accessError(result.code, "search")
+                            )
+                            return@launch
+                        }
+                    }
+                }
+                _memberAddState.value = _memberAddState.value?.copy(
+                    candidates = candidates,
+                    isSearching = false,
+                    searchError = null
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _memberAddState.value = _memberAddState.value?.copy(
+                    candidates = emptyList(),
+                    isSearching = false,
+                    searchError = "Connection error. Check your network and try again"
+                )
+            }
+        }
+    }
+
+    private fun syncInstrumentFromCache() {
+        val cached = repository.getCachedInstrument(instrumentId) ?: return
+        setLoaded(cached)
     }
 
     fun loadServiceAccounts() {
@@ -518,10 +800,18 @@ class ManageInstrumentViewModel(
         ownershipSearchJob?.cancel()
         _ownershipTransferState.value = OwnershipTransferState.Previewing(draft)
         viewModelScope.launch {
-            when (val result = apiClient.service.transferResourceOwnership(instrumentId, newOwner)) {
-                is ApiResult.Success -> _ownershipTransferState.value = OwnershipTransferState.PreviewReady(result.data)
-                is ApiResult.Error -> _ownershipTransferState.value = OwnershipTransferState.Selecting(
-                    draft.copy(actionError = ownershipTransferError(result.code))
+            try {
+                when (val result = apiClient.service.transferResourceOwnership(instrumentId, newOwner)) {
+                    is ApiResult.Success -> _ownershipTransferState.value = OwnershipTransferState.PreviewReady(result.data)
+                    is ApiResult.Error -> _ownershipTransferState.value = OwnershipTransferState.Selecting(
+                        draft.copy(actionError = ownershipTransferError(result.code))
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _ownershipTransferState.value = OwnershipTransferState.Selecting(
+                    draft.copy(actionError = "Connection error. Try again")
                 )
             }
         }
@@ -532,25 +822,38 @@ class ManageInstrumentViewModel(
         val newOwnerId = preview.newOwner.uniqueId ?: return
         _ownershipTransferState.value = OwnershipTransferState.Transferring(preview)
         viewModelScope.launch {
-            when (val result = apiClient.service.transferResourceOwnership(instrumentId, newOwnerId, confirm = true)) {
-                is ApiResult.Success -> {
-                    repository.invalidateInstruments()
-                    repository.invalidateInstrument(instrumentId)
-                    val loaded = _state.value as? InstrumentManageState.Loaded
-                    if (loaded != null) {
-                        setLoaded(
-                            loaded.instrument.copy(
+            try {
+                when (val result = apiClient.service.transferResourceOwnership(instrumentId, newOwnerId, confirm = true)) {
+                    is ApiResult.Success -> {
+                        repository.invalidateInstruments()
+                        repository.invalidateInstrument(instrumentId)
+                        val loaded = _state.value as? InstrumentManageState.Loaded
+                        val refreshed = (repository.fetchInstrument(instrumentId, forceRefresh = true) as? ApiResult.Success)?.data
+                        if (refreshed != null) {
+                            setLoaded(refreshed)
+                        } else if (loaded != null) {
+                            val updatedInstrument = loaded.instrument.copy(
                                 ownerOrcid = result.data.newOwner.uniqueId,
                                 owner = result.data.newOwner,
-                                capabilities = loaded.instrument.capabilities.takeUnless { loaded.isOwner }
+                                capabilities = loaded.instrument.capabilities.takeUnless { loaded.isOwner },
+                                role = loaded.instrument.role.takeUnless { loaded.isOwner }
                             )
-                        )
+                            repository.cacheInstrumentDetail(updatedInstrument)
+                            setLoaded(updatedInstrument)
+                        }
+                        _ownershipTransferState.value = OwnershipTransferState.Success(result.data.newOwner)
                     }
-                    _ownershipTransferState.value = OwnershipTransferState.Success(result.data.newOwner)
+                    is ApiResult.Error -> _ownershipTransferState.value = OwnershipTransferState.PreviewReady(
+                        preview,
+                        ownershipTransferError(result.code)
+                    )
                 }
-                is ApiResult.Error -> _ownershipTransferState.value = OwnershipTransferState.PreviewReady(
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _ownershipTransferState.value = OwnershipTransferState.PreviewReady(
                     preview,
-                    ownershipTransferError(result.code)
+                    "Connection error. Try again"
                 )
             }
         }
@@ -591,7 +894,9 @@ class ManageInstrumentViewModel(
                         val instrument = result.data.copy(
                             owner = result.data.owner ?: previous.owner,
                             status = result.data.status ?: previous.status,
-                            capabilities = result.data.capabilities ?: previous.capabilities
+                            capabilities = result.data.capabilities ?: previous.capabilities,
+                            role = result.data.role ?: previous.role,
+                            members = result.data.members ?: previous.members
                         )
                         repository.invalidateInstruments()
                         repository.cacheInstrumentDetail(instrument)

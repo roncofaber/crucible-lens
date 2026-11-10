@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crucible.lens.ui.common.AppScaffold
 import crucible.lens.ui.common.ErrorCard
 import crucible.lens.ui.common.LoadingContent
@@ -27,11 +28,11 @@ fun CompleteProfileScreen(
     viewModel: AccountViewModel,
     onDone: () -> Unit
 ) {
-    val profileState by viewModel.profileState.collectAsState()
-    val editState by viewModel.editState.collectAsState()
+    val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val editState by viewModel.editState.collectAsStateWithLifecycle()
     // Plain val (not `by`), so the compiler can smart-cast it below - a delegated property's
     // getter isn't guaranteed to return the same value on repeated reads.
-    val activeDraft: EditUiState.Editing? = viewModel.activeDraft.collectAsState().value
+    val activeDraft: EditUiState.Editing? = viewModel.activeDraft.collectAsStateWithLifecycle().value
     var hasStartedEditing by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { viewModel.loadProfile() }

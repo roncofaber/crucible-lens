@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
 import crucible.lens.data.api.ApiResult
+import crucible.lens.data.model.DeletionRequestRead
+import crucible.lens.data.model.DeletionReviewDecision
 import crucible.lens.data.model.JoinRequest
 import crucible.lens.data.model.Project
 import crucible.lens.data.model.TransferOwnershipResponse
@@ -35,15 +37,18 @@ sealed class ManageProjectState {
         val isLead: Boolean,
         val currentUserRole: ProjectMemberRole?,
         val joinRequests: List<JoinRequest> = emptyList(),
+        val deletionRequests: List<DeletionRequestRead> = emptyList(),
         val requesterInfo: Map<String, User> = emptyMap(),
         val membersError: String? = null,
-        val joinRequestsError: String? = null
+        val joinRequestsError: String? = null,
+        val deletionRequestsError: String? = null
     ) : ManageProjectState() {
         val canEdit: Boolean get() = project.capabilities.allowsEdit(isLead)
         val canManageAccess: Boolean get() = project.capabilities.allowsAccessManagement(currentUserRole.canAddProjectMembers())
         val canRename: Boolean get() = project.capabilities.allowsEdit(currentUserRole.canRenameProject())
         val canTransfer: Boolean get() = project.capabilities.allowsTransfer(isLead)
         val canReviewJoinRequests: Boolean get() = isLead || canTransfer
+        val canReviewDeletionRequests: Boolean get() = isLead || canManageAccess
         val canLeave: Boolean get() = currentUserRole != null && !isLead
         val assignableRoles: List<ProjectMemberRole> get() = project.capabilities.assignableProjectRoles(currentUserRole)
 
@@ -64,7 +69,7 @@ sealed class ProjectEditState {
         val title: String,
         val organization: String
     ) : ProjectEditState()
-    object Saving : ProjectEditState()
+    data class Saving(val draft: Editing) : ProjectEditState()
     data class SaveError(val draft: Editing, val message: String) : ProjectEditState()
 }
 
@@ -148,6 +153,12 @@ class ManageProjectViewModel(
     private val _reviewingJoinRequestId = MutableStateFlow<Int?>(null)
     val reviewingJoinRequestId: StateFlow<Int?> = _reviewingJoinRequestId.asStateFlow()
 
+    private val _reviewingDeletionRequestId = MutableStateFlow<Int?>(null)
+    val reviewingDeletionRequestId: StateFlow<Int?> = _reviewingDeletionRequestId.asStateFlow()
+
+    private val _deletionReviewError = MutableStateFlow<String?>(null)
+    val deletionReviewError: StateFlow<String?> = _deletionReviewError.asStateFlow()
+
     private val _projectActionError = MutableStateFlow<String?>(null)
     val projectActionError: StateFlow<String?> = _projectActionError.asStateFlow()
 
@@ -186,15 +197,33 @@ class ManageProjectViewModel(
                 val isLead = isCurrentUserLead(project)
                 val currentUserRole = currentUserRole(project, members, isLead)
                 val canReviewJoinRequests = project.capabilities.allowsTransfer(isLead)
+                val canReviewDeletionRequests = isLead || project.capabilities.allowsAccessManagement(currentUserRole.canAddProjectMembers())
                 val joinRequestsResult = if (canReviewJoinRequests) {
-                    apiClient.service.getJoinRequests(groupName = projectSlug, status = "pending")
+                    apiClient.service.getJoinRequests(projectMfid = project.uniqueId, status = "pending")
                 } else {
                     ApiResult.Success<List<JoinRequest>>(emptyList())
                 }
                 val joinRequests = (joinRequestsResult as? ApiResult.Success)?.data ?: emptyList()
+                if (canReviewJoinRequests && joinRequestsResult is ApiResult.Success) {
+                    repository.setPendingJoinRequestCount(projectSlug, joinRequests.size)
+                }
                 val joinRequestsError = (joinRequestsResult as? ApiResult.Error)?.let { "Failed to load pending requests (${it.code})" }
-                val requesterInfo = if (joinRequests.isNotEmpty()) {
-                    (apiClient.service.resolveUsers(orcids = joinRequests.map { it.requesterId }) as? ApiResult.Success)?.data
+                val projectMfid = project.uniqueId.takeIf { it.isNotBlank() }
+                val deletionRequestsResult = if (canReviewDeletionRequests && projectMfid != null) {
+                    repository.fetchProjectDeletionRequests(projectMfid = projectMfid)
+                } else {
+                    ApiResult.Success<List<DeletionRequestRead>>(emptyList())
+                }
+                val deletionRequests = (deletionRequestsResult as? ApiResult.Success)?.data ?: emptyList()
+                val deletionRequestsError = (deletionRequestsResult as? ApiResult.Error)?.let { "Failed to load deletion requests (${it.code})" }
+                val unresolvedOrcids = buildSet {
+                    joinRequests.forEach { add(it.requesterId) }
+                    deletionRequests.forEach { req ->
+                        if (req.requester == null && req.requesterId.isNotBlank()) add(req.requesterId)
+                    }
+                }.toList()
+                val requesterInfo = if (unresolvedOrcids.isNotEmpty()) {
+                    (apiClient.service.resolveUsers(orcids = unresolvedOrcids) as? ApiResult.Success)?.data
                         ?.mapNotNull { (orcid, user) -> user?.let { orcid to it } }?.toMap() ?: emptyMap()
                 } else emptyMap()
                 _state.value = ManageProjectState.Loaded(
@@ -203,9 +232,11 @@ class ManageProjectViewModel(
                     isLead = isLead,
                     currentUserRole = currentUserRole,
                     joinRequests = joinRequests,
+                    deletionRequests = deletionRequests,
                     requesterInfo = requesterInfo,
                     membersError = membersError,
-                    joinRequestsError = joinRequestsError
+                    joinRequestsError = joinRequestsError,
+                    deletionRequestsError = deletionRequestsError
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -246,16 +277,17 @@ class ManageProjectViewModel(
         if (!loaded.canReviewJoinRequests) return
         viewModelScope.launch {
             try {
-                when (val result = apiClient.service.getJoinRequests(groupName = projectSlug, status = "pending")) {
+                when (val result = apiClient.service.getJoinRequests(projectMfid = loaded.project.uniqueId, status = "pending")) {
                     is ApiResult.Success -> {
-                        val requesterInfo = if (result.data.isNotEmpty()) {
+                        repository.setPendingJoinRequestCount(projectSlug, result.data.size)
+                        val resolved = if (result.data.isNotEmpty()) {
                             (apiClient.service.resolveUsers(orcids = result.data.map { it.requesterId }) as? ApiResult.Success)?.data
                                 ?.mapNotNull { (orcid, user) -> user?.let { orcid to it } }?.toMap() ?: emptyMap()
                         } else emptyMap()
                         val current = _state.value as? ManageProjectState.Loaded ?: return@launch
                         _state.value = current.copy(
                             joinRequests = result.data,
-                            requesterInfo = requesterInfo,
+                            requesterInfo = current.requesterInfo + resolved,
                             joinRequestsError = null
                         )
                     }
@@ -268,6 +300,42 @@ class ManageProjectViewModel(
             } catch (_: Exception) {
                 (_state.value as? ManageProjectState.Loaded)?.let {
                     _state.value = it.copy(joinRequestsError = "Connection error. Check your network and try again")
+                }
+            }
+        }
+    }
+
+    fun retryDeletionRequests() {
+        val loaded = _state.value as? ManageProjectState.Loaded ?: return
+        val projectMfid = loaded.project.uniqueId.takeIf { it.isNotBlank() } ?: return
+        if (!loaded.canReviewDeletionRequests) return
+        viewModelScope.launch {
+            try {
+                when (val result = repository.fetchProjectDeletionRequests(projectMfid = projectMfid)) {
+                    is ApiResult.Success -> {
+                        val unresolved = result.data.mapNotNull { req ->
+                            req.requesterId.takeIf { req.requester == null && it.isNotBlank() }
+                        }.distinct()
+                        val resolved = if (unresolved.isNotEmpty()) {
+                            (apiClient.service.resolveUsers(orcids = unresolved) as? ApiResult.Success)?.data
+                                ?.mapNotNull { (orcid, user) -> user?.let { orcid to it } }?.toMap() ?: emptyMap()
+                        } else emptyMap()
+                        val current = _state.value as? ManageProjectState.Loaded ?: return@launch
+                        _state.value = current.copy(
+                            deletionRequests = result.data,
+                            requesterInfo = current.requesterInfo + resolved,
+                            deletionRequestsError = null
+                        )
+                    }
+                    is ApiResult.Error -> (_state.value as? ManageProjectState.Loaded)?.let {
+                        _state.value = it.copy(deletionRequestsError = "Failed to load deletion requests (${result.code})")
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                (_state.value as? ManageProjectState.Loaded)?.let {
+                    _state.value = it.copy(deletionRequestsError = "Connection error. Check your network and try again")
                 }
             }
         }
@@ -309,36 +377,44 @@ class ManageProjectViewModel(
         if (!loadedState.canEdit) return
         val draft = currentEditDraft() ?: return
         if (_editState.value is ProjectEditState.Saving) return
-        _editState.value = ProjectEditState.Saving
+        _editState.value = ProjectEditState.Saving(draft)
         viewModelScope.launch {
-            val loaded = _state.value as? ManageProjectState.Loaded
-            val result = apiClient.service.updateProject(
-                projectReference = projectId,
-                title = draft.title.trim().ifBlank { null },
-                organization = draft.organization.trim().ifBlank { null }
-            )
-            when (result) {
-                is ApiResult.Success -> {
-                    // Both caches: invalidateProjects() only clears the projects *list* (keyed on
-                    // Unit). ProjectDetailScreen's header reads observeProject(projectId) from the
-                    // separate per-project cache, so an edited title or organization would stay
-                    // stale there for the rest of the TTL without this.
-                    repository.invalidateProjects()
-                    repository.invalidateProject(projectId)
-                    val members = loaded?.members ?: emptyList()
-                    val project = result.data.copy(capabilities = result.data.capabilities ?: loaded?.project?.capabilities)
-                    val isLead = isCurrentUserLead(project)
-                    _state.value = ManageProjectState.Loaded(
-                        project, members, isLead,
-                        currentUserRole = currentUserRole(project, members, isLead),
-                        joinRequests = loaded?.joinRequests ?: emptyList(),
-                        requesterInfo = loaded?.requesterInfo ?: emptyMap(),
-                        membersError = loaded?.membersError,
-                        joinRequestsError = loaded?.joinRequestsError
-                    )
-                    _editState.value = ProjectEditState.Idle
+            try {
+                val loaded = _state.value as? ManageProjectState.Loaded
+                val result = apiClient.service.updateProject(
+                    projectReference = projectId,
+                    title = draft.title.trim().ifBlank { null },
+                    organization = draft.organization.trim().ifBlank { null }
+                )
+                when (result) {
+                    is ApiResult.Success -> {
+                        // Both caches: invalidateProjects() only clears the projects *list* (keyed on
+                        // Unit). ProjectDetailScreen's header reads observeProject(projectId) from the
+                        // separate per-project cache, so an edited title or organization would stay
+                        // stale there for the rest of the TTL without this.
+                        repository.invalidateProjects()
+                        repository.invalidateProject(projectId)
+                        val members = loaded?.members ?: emptyList()
+                        val project = result.data.copy(capabilities = result.data.capabilities ?: loaded?.project?.capabilities)
+                        val isLead = isCurrentUserLead(project)
+                        _state.value = ManageProjectState.Loaded(
+                            project, members, isLead,
+                            currentUserRole = currentUserRole(project, members, isLead),
+                            joinRequests = loaded?.joinRequests ?: emptyList(),
+                            deletionRequests = loaded?.deletionRequests ?: emptyList(),
+                            requesterInfo = loaded?.requesterInfo ?: emptyMap(),
+                            membersError = loaded?.membersError,
+                            joinRequestsError = loaded?.joinRequestsError,
+                            deletionRequestsError = loaded?.deletionRequestsError
+                        )
+                        _editState.value = ProjectEditState.Idle
+                    }
+                    is ApiResult.Error -> _editState.value = ProjectEditState.SaveError(draft, "Save failed (${result.code})")
                 }
-                is ApiResult.Error -> _editState.value = ProjectEditState.SaveError(draft, "Save failed (${result.code})")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _editState.value = ProjectEditState.SaveError(draft, "Connection error. Try again")
             }
         }
     }
@@ -381,9 +457,15 @@ class ManageProjectViewModel(
             try {
                 when (val result = apiClient.service.updateProject(projectReference = projectId, projectSlug = newSlug)) {
                     is ApiResult.Success -> {
+                        val oldSlug = projectSlug
                         projectSlug = result.data.projectId
                         repository.invalidateProjects()
                         repository.invalidateProject(projectId)
+                        if (oldSlug.isNotBlank()) {
+                            repository.invalidateProject(oldSlug)
+                            repository.invalidateProjectData(oldSlug)
+                            repository.invalidatePendingJoinRequestCount(oldSlug)
+                        }
                         val loaded = _state.value as? ManageProjectState.Loaded
                         if (loaded != null) {
                             _state.value = loaded.copy(
@@ -697,6 +779,7 @@ class ManageProjectViewModel(
                     is ApiResult.Success -> {
                         val loaded = _state.value as? ManageProjectState.Loaded ?: return@launch
                         val updatedRequests = loaded.joinRequests.filter { it.id != request.id }
+                        repository.setPendingJoinRequestCount(projectSlug, updatedRequests.size)
                         if (status == "approved") {
                             _state.value = loaded.copy(joinRequests = updatedRequests)
                             repository.invalidateProjectMembers(projectId)
@@ -722,6 +805,51 @@ class ManageProjectViewModel(
                 _reviewingJoinRequestId.value = null
             }
         }
+    }
+
+    fun reviewDeletionRequest(
+        requestId: Int,
+        decision: DeletionReviewDecision,
+        reviewerNotes: String? = null,
+        onReviewed: () -> Unit = {}
+    ) {
+        if (_reviewingDeletionRequestId.value != null) return
+        viewModelScope.launch {
+            _reviewingDeletionRequestId.value = requestId
+            _deletionReviewError.value = null
+            try {
+                when (val result = repository.reviewDeletionRequest(requestId, decision, reviewerNotes)) {
+                    is ApiResult.Success -> {
+                        val loaded = _state.value as? ManageProjectState.Loaded
+                        if (loaded != null) {
+                            _state.value = loaded.copy(
+                                deletionRequests = loaded.deletionRequests.filter { it.id != requestId }
+                            )
+                        }
+                        onReviewed()
+                    }
+                    is ApiResult.Error -> {
+                        val message = when (result.code) {
+                            403 -> "You do not have permission to review this deletion request"
+                            404 -> "Deletion request not found"
+                            409 -> "This deletion request is blocked or was already reviewed"
+                            else -> "Could not review deletion request (${result.code})"
+                        }
+                        _deletionReviewError.value = message
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _deletionReviewError.value = "Connection error. Try again"
+            } finally {
+                _reviewingDeletionRequestId.value = null
+            }
+        }
+    }
+
+    fun clearDeletionReviewError() {
+        _deletionReviewError.value = null
     }
 
     fun removeMember() {
@@ -758,10 +886,10 @@ class ManageProjectViewModel(
 
     fun dismissProjectActionError() { _projectActionError.value = null }
 
-    // ── Leave project (any member, except the lead — must transfer leadership first) ────────
+    // ── Leave project (any member, except the lead - must transfer leadership first) ────────
 
     /**
-     * The project lead can't leave server-side (409) — the overflow menu item is disabled for
+     * The project lead can't leave server-side (409) - the overflow menu item is disabled for
      * the lead so this shouldn't normally be reachable, but the [isLead] check here is defense
      * in depth against a stale UI state.
      */
@@ -770,13 +898,22 @@ class ManageProjectViewModel(
         val loaded = _state.value as? ManageProjectState.Loaded ?: return
         if (!loaded.canLeave) return
         viewModelScope.launch {
-            when (val result = apiClient.service.removeProjectMember(projectId, orcid)) {
-                is ApiResult.Success -> {
-                    repository.invalidateProjects()
-                    repository.invalidateProjectMembers(projectId)
-                    onLeft()
+            try {
+                when (val result = apiClient.service.removeProjectMember(projectId, orcid)) {
+                    is ApiResult.Success -> {
+                        repository.invalidateProjects()
+                        repository.invalidateProject(projectId)
+                        repository.invalidateProjectData(projectSlug)
+                        repository.invalidateProjectMembers(projectId)
+                        repository.invalidatePendingJoinRequestCount(projectSlug)
+                        onLeft()
+                    }
+                    is ApiResult.Error -> _leaveError.value = "Failed to leave project (${result.code})"
                 }
-                is ApiResult.Error -> _leaveError.value = "Failed to leave project (${result.code})"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _leaveError.value = "Connection error. Try again"
             }
         }
     }

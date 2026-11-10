@@ -31,7 +31,7 @@ sealed class Screen(val route: String) {
     }
     object Detail : Screen("detail/{mfid}?groupBy={groupBy}") {
         fun createRoute(mfid: String, groupBy: String? = null) =
-            "detail/${encodeRouteSegment(mfid)}?groupBy=${groupBy ?: ""}"
+            "detail/${encodeRouteSegment(mfid)}?groupBy=${groupBy?.let(::encodeRouteSegment) ?: ""}"
     }
     object EditResource : Screen("edit-resource/{mfid}") {
         fun createRoute(mfid: String) = "edit-resource/${encodeRouteSegment(mfid)}"
@@ -59,7 +59,7 @@ sealed class Screen(val route: String) {
     object MetadataEditor : Screen("metadata-editor")
     object AddFiles : Screen("add-files?datasetId={datasetId}") {
         fun createRoute(datasetId: String? = null) =
-            if (datasetId != null) "add-files?datasetId=$datasetId" else "add-files?datasetId="
+            if (datasetId != null) "add-files?datasetId=${encodeRouteSegment(datasetId)}" else "add-files?datasetId="
     }
     object UserProfile : Screen("user/{identifier}") {
         fun createRoute(identifier: String) = "user/${encodeRouteSegment(identifier)}"

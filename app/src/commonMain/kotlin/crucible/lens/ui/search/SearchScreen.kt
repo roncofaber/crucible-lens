@@ -114,8 +114,14 @@ fun SearchScreen(
     // Active results for current mode, with client-side text filter applied in filter mode
     val activeResults: List<ResourceSearchResult> = when {
         metadataMode -> metadataResults ?: emptyList()
-        filtersActive && textQuery.length >= 3 ->
-            nameResults.filter { it.name?.contains(textQuery, ignoreCase = true) == true }
+        filtersActive && textQuery.isNotBlank() ->
+            nameResults.filter { item ->
+                item.name?.contains(textQuery, ignoreCase = true) == true ||
+                    item.uniqueId.contains(textQuery, ignoreCase = true) ||
+                    item.projectId?.contains(textQuery, ignoreCase = true) == true ||
+                    item.projectLabel?.contains(textQuery, ignoreCase = true) == true ||
+                    item.scientificMetadata?.toString()?.contains(textQuery, ignoreCase = true) == true
+            }
         else -> nameResults
     }.let { results ->
         if (!metadataMode && showMineOnly && userOrcid != null) {
@@ -128,7 +134,7 @@ fun SearchScreen(
     // Group by resource type for section headers
     val projectResults = activeResults.filter { it.resourceType == "project" }
     val sampleResults = activeResults.filter { it.resourceType == "sample" }
-    val datasetResults = activeResults.filter { it.resourceType == "dataset" }
+    val datasetResults = activeResults.filter { it.resourceType == "dataset" || (metadataMode && it.resourceType == null) }
 
     // Quick category filter chips - narrows the result list to one of
     // People/Projects/Samples/Datasets, single-select like Instagram's Top/Accounts/Tags tabs or
@@ -322,9 +328,9 @@ fun SearchScreen(
                                 defaultIcon = AppIcons.SearchOff,
                                 isFiltered = false,
                                 emptyMessage = if (metadataMode)
-                                    "No metadata matches found — try a different term"
+                                    "No metadata matches found - try a different term"
                                 else
-                                    "No name matches found — try metadata search"
+                                    "No name matches found - try metadata search"
                             )
                             selectedCategory != null && !hasVisibleResults && mfidCandidate == null -> EmptyListCard(
                                 resourceName = "Results",
@@ -380,7 +386,7 @@ fun SearchScreen(
                                     }
                                 }
 
-                                // Projects (name mode only — metadata search doesn't return projects)
+                                // Projects (name mode only - metadata search doesn't return projects)
                                 if (visibleProjectResults.isNotEmpty()) {
                                     item(key = "header_projects") { SectionHeader(title = "Projects", count = visibleProjectResults.size, icon = AppIcons.Project,
                                             expanded = projectsExpanded, onToggle = { projectsExpanded = !projectsExpanded }) }
@@ -450,7 +456,7 @@ fun SearchScreen(
                                             snippet = snippet,
                                             graphExplorerUrl = graphExplorerUrl,
                                             projectId = result.projectId,
-                                            resourceType = result.resourceType ?: "sample",
+                                            resourceType = result.resourceType ?: "dataset",
                                             showDivider = index > 0
                                         ) { onResourceClick(result.uniqueId) }
                                     }
@@ -470,6 +476,7 @@ fun SearchScreen(
             suggestions = searchState.facetSuggestions,
             suggestionsError = searchState.facetError,
             onRetrySuggestions = { viewModel.loadFacetSuggestions(forceRefresh = true) },
+            onFiltersChanged = { viewModel.loadFacetSuggestions(filters = it) },
             onApply = viewModel::setFilters,
             onDismiss = { showFilterSheet = false }
         )

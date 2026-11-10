@@ -47,7 +47,7 @@ internal sealed class LinkResolutionState {
 internal sealed class LinkSubmissionState {
     object Idle : LinkSubmissionState()
     object Submitting : LinkSubmissionState()
-    object Submitted : LinkSubmissionState()
+    data class Submitted(val targetUniqueId: String) : LinkSubmissionState()
     data class Error(val message: String) : LinkSubmissionState()
 }
 
@@ -165,7 +165,7 @@ internal class LinkResourceViewModel(
                 }
                 _state.value = _state.value.copy(
                     submission = when (result) {
-                        is ApiResult.Success -> LinkSubmissionState.Submitted
+                        is ApiResult.Success -> LinkSubmissionState.Submitted(target.uniqueId)
                         is ApiResult.Error -> LinkSubmissionState.Error(
                             when (result.code) {
                                 400 -> "This relationship is not valid"

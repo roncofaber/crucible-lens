@@ -245,7 +245,7 @@ private fun AccessGrantRow(grant: AccessGrant, editable: Boolean, onEdit: () -> 
 }
 
 @Composable
-private fun AddAccessDialog(
+internal fun AddAccessDialog(
     state: AddAccessState,
     allowedRoles: List<ResourceGrantRole>,
     onTypeChange: (AccessCandidateType) -> Unit,
@@ -312,7 +312,7 @@ private fun AddAccessDialog(
 }
 
 @Composable
-private fun EditAccessDialog(
+internal fun EditAccessDialog(
     state: EditAccessState,
     allowedRoles: List<ResourceGrantRole>,
     onRoleChange: (ResourceGrantRole) -> Unit,
@@ -365,9 +365,9 @@ private fun RolePicker(
     )
 }
 
-private fun grantName(grant: AccessGrant): String = grant.displayName ?: grant.slug ?: grant.principalId
+internal fun grantName(grant: AccessGrant): String = grant.displayName ?: grant.slug ?: grant.principalId
 
-private fun principalIcon(type: AccessPrincipalType): AppIconToken = when (type) {
+internal fun principalIcon(type: AccessPrincipalType): AppIconToken = when (type) {
     AccessPrincipalType.User, AccessPrincipalType.ServiceAccount -> AppIcons.Person
     AccessPrincipalType.Project -> AppIcons.Project
     AccessPrincipalType.Instrument -> AppIcons.Instrument

@@ -2,11 +2,17 @@ package crucible.lens.data.repository
 
 import crucible.lens.data.api.ApiClient
 import crucible.lens.data.api.ApiResult
+import crucible.lens.data.model.AccessGrant
+import crucible.lens.data.model.AccessPermission
+import crucible.lens.data.model.AccessPrincipalKind
+import crucible.lens.data.model.AccessPrincipalType
+import crucible.lens.data.model.DeletionReviewDecision
 import crucible.lens.data.model.Instrument
+import crucible.lens.data.model.InstrumentAffiliation
 import crucible.lens.data.model.InstrumentStatus
 import crucible.lens.data.model.Project
+import crucible.lens.data.model.ResourceGrantRole
 import crucible.lens.data.model.Sample
-import crucible.lens.data.model.AccessPrincipalType
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.ContentType
@@ -29,7 +35,8 @@ class CrucibleRepositoryNetworkTest {
         val mfid = "01k4abcdefghjkmnpqrstvwxyz"
         val engine = MockEngine { request ->
             assertEquals("/api/instruments/$mfid", request.url.encodedPath)
-            respondJson("""{"unique_id":"$mfid","instrument_id":"instrument-a","instrument_name":"Instrument"}""")
+            assertEquals("true", request.url.parameters["include_members"])
+            respondJson("""{"unique_id":"$mfid","instrument_id":"instrument-a","instrument_name":"Instrument","members":[]}""")
         }
         val repository = repositoryWith(engine)
 
@@ -45,10 +52,11 @@ class CrucibleRepositoryNetworkTest {
         val engine = MockEngine { request ->
             assertEquals("/api/instruments", request.url.encodedPath)
             assertEquals("instrument-a", request.url.parameters["instrument_id"])
+            assertEquals("true", request.url.parameters["include_members"])
             assertEquals("2", request.url.parameters["limit"])
             assertEquals("0", request.url.parameters["offset"])
             respondJson(
-                """{"total":1,"limit":2,"offset":0,"items":[{"unique_id":"$mfid","instrument_id":"instrument-a","instrument_name":"Instrument"}]}"""
+                """{"total":1,"limit":2,"offset":0,"items":[{"unique_id":"$mfid","instrument_id":"instrument-a","instrument_name":"Instrument","members":[]}]}"""
             )
         }
         val repository = repositoryWith(engine)
@@ -61,25 +69,32 @@ class CrucibleRepositoryNetworkTest {
     }
 
     @Test
-    fun instrumentListsAreCachedSeparatelyByStatus() = runTest {
+    fun instrumentListsAreCachedSeparatelyByStatusAndAffiliation() = runTest {
         var calls = 0
         val engine = MockEngine { request ->
             calls++
-            val status = request.url.parameters["status"] ?: "missing"
+            val status = request.url.parameters["status"] ?: "all"
+            val affiliation = request.url.parameters["affiliation"] ?: "any"
             respondJson(
-                """{"total":1,"limit":1000,"offset":0,"items":[{"unique_id":"$status-instrument","instrument_id":"$status-instrument","status":"$status"}]}"""
+                """{"total":1,"limit":1000,"offset":0,"items":[{"unique_id":"$status-$affiliation-instrument","instrument_id":"$status-$affiliation-instrument","status":"$status"}]}"""
             )
         }
         val repository = repositoryWith(engine)
 
         repository.fetchInstruments(status = InstrumentStatus.Active)
         repository.fetchInstruments(status = InstrumentStatus.Maintenance)
+        repository.fetchInstruments(status = InstrumentStatus.Active, affiliation = InstrumentAffiliation.Maintainer)
         repository.fetchInstruments(status = InstrumentStatus.Active)
         repository.fetchInstruments(status = InstrumentStatus.Maintenance)
+        repository.fetchInstruments(status = InstrumentStatus.Active, affiliation = InstrumentAffiliation.Maintainer)
 
-        assertEquals(2, calls)
-        assertEquals("active-instrument", repository.getCachedInstruments(InstrumentStatus.Active)?.single()?.uniqueId)
-        assertEquals("maintenance-instrument", repository.getCachedInstruments(InstrumentStatus.Maintenance)?.single()?.uniqueId)
+        assertEquals(3, calls)
+        assertEquals("active-any-instrument", repository.getCachedInstruments(InstrumentStatus.Active)?.single()?.uniqueId)
+        assertEquals("maintenance-any-instrument", repository.getCachedInstruments(InstrumentStatus.Maintenance)?.single()?.uniqueId)
+        assertEquals(
+            "active-maintainer-instrument",
+            repository.getCachedInstruments(InstrumentStatus.Active, InstrumentAffiliation.Maintainer)?.single()?.uniqueId
+        )
     }
 
     @Test
@@ -207,6 +222,112 @@ class CrucibleRepositoryNetworkTest {
             0,
             repository.getCachedResourceAccess("sample-a")?.count { it.principalType == AccessPrincipalType.Public }
         )
+    }
+
+    @Test
+    fun projectMembersLookupCanonicalizesKnownSlugToMfid() = runTest {
+        val mfid = "01k4abcdefghjkmnpqrstvwxyz"
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respondJson("""{"total":1,"limit":1000,"offset":0,"items":[{"unique_id":"0000-0001","username":"alice","role":"owner"}]}""")
+        }
+        val repository = repositoryWith(engine)
+        repository.seedProjects(listOf(Project(uniqueId = mfid, projectId = "project-a", title = "Project A")))
+
+        assertIs<ApiResult.Success<*>>(repository.fetchProjectMembers("project-a"))
+        assertEquals("alice", repository.getCachedProjectMembers(mfid)?.single()?.username)
+        assertEquals("alice", repository.getCachedProjectMembers("project-a")?.single()?.username)
+
+        assertIs<ApiResult.Success<*>>(repository.fetchProjectMembers(mfid))
+        assertEquals(1, calls)
+
+        repository.invalidateProjectMembers("project-a")
+        assertNull(repository.getCachedProjectMembers(mfid))
+    }
+
+    @Test
+    fun instrumentMemberGrantMutationUpdatesCachedInstrumentMembersAndInvalidatesLists() = runTest {
+        val mfid = "01k4abcdefghjkmnpqrstvwxyz"
+        val engine = MockEngine { request ->
+            when {
+                request.url.encodedPath.endsWith("/instruments") -> respondJson(
+                    """{"total":1,"limit":1000,"offset":0,"items":[{"unique_id":"$mfid","instrument_id":"inst-1","instrument_name":"Inst 1","status":"active"}]}"""
+                )
+                request.method == io.ktor.http.HttpMethod.Put -> respondJson(
+                    """{"principal_id":"0000-0002","principal_type":"user","permission":"editor","display_name":"Bob","slug":"@bob"}"""
+                )
+                else -> respondJson("", HttpStatusCode.NoContent)
+            }
+        }
+        val repository = repositoryWith(engine)
+        repository.fetchInstruments(status = InstrumentStatus.Active, affiliation = InstrumentAffiliation.Maintainer)
+        repository.cacheInstrumentDetail(
+            Instrument(
+                uniqueId = mfid,
+                instrumentId = "inst-1",
+                instrumentName = "Inst 1",
+                members = listOf(
+                    AccessGrant(
+                        principalId = "0000-0001",
+                        principalType = AccessPrincipalType.User,
+                        permission = AccessPermission.Owner,
+                        displayName = "Alice"
+                    )
+                )
+            )
+        )
+
+        val addResult = repository.setResourceAccess(
+            resourceMfid = mfid,
+            kind = AccessPrincipalKind.Users,
+            principal = "0000-0002",
+            permission = ResourceGrantRole.Editor
+        )
+        assertIs<ApiResult.Success<AccessGrant>>(addResult)
+        assertEquals(2, repository.getCachedInstrument(mfid)?.members?.size)
+        assertNull(repository.getCachedInstruments(InstrumentStatus.Active, InstrumentAffiliation.Maintainer))
+
+        val revokeResult = repository.revokeResourceAccess(
+            resourceMfid = mfid,
+            grant = addResult.data
+        )
+        assertIs<ApiResult.Success<Unit>>(revokeResult)
+        assertEquals(1, repository.getCachedInstrument(mfid)?.members?.size)
+    }
+
+    @Test
+    fun deletionRequestAndReviewUpdateOrEvictCachedResource() = runTest {
+        val sampleMfid = "01k4sample0000000000000000"
+        val engine = MockEngine { request ->
+            when {
+                request.url.encodedPath.endsWith("/delete") -> respondJson(
+                    """{"id":10,"resource_mfid":"$sampleMfid","resource_type":"sample","status":"pending","reason":"No longer needed"}""",
+                    HttpStatusCode.Created
+                )
+                request.url.encodedPath.endsWith("/deletion_requests/10") -> {
+                    val status = if (request.url.parameters["status"] == "approved") "approved" else "rejected"
+                    respondJson(
+                        """{"id":10,"resource_mfid":"$sampleMfid","resource_type":"sample","status":"$status","reviewer_notes":"Reviewed"}"""
+                    )
+                }
+                else -> respondJson("", HttpStatusCode.NotFound)
+            }
+        }
+        val repository = repositoryWith(engine)
+        repository.cacheResource(sampleMfid, Sample(uniqueId = sampleMfid, sampleName = "Sample A"))
+
+        val requestResult = repository.requestDeletion(sampleMfid, "No longer needed")
+        assertIs<ApiResult.Success<*>>(requestResult)
+        assertEquals("pending", (repository.getCachedResource(sampleMfid) as? Sample)?.deletionRequest?.status)
+
+        val rejectResult = repository.reviewDeletionRequest(10, DeletionReviewDecision.Rejected, "Reviewed")
+        assertIs<ApiResult.Success<*>>(rejectResult)
+        assertEquals("rejected", (repository.getCachedResource(sampleMfid) as? Sample)?.deletionRequest?.status)
+
+        val approveResult = repository.reviewDeletionRequest(10, DeletionReviewDecision.Approved, "Reviewed")
+        assertIs<ApiResult.Success<*>>(approveResult)
+        assertNull(repository.getCachedResource(sampleMfid))
     }
 
     private fun repositoryWith(engine: MockEngine): CrucibleRepository {

@@ -239,11 +239,11 @@ internal fun SamplesList(
         } }.entries.sortedBy { it.key.lowercase() }
     }
     val sortedFlatItems = remember(samples, sortState) {
-        samples.applySortState(sortState, name = { name }, mfid = { uniqueId }, date = { creationTimeOrEmpty() })
+        samples.applySortState(sortState, name = { name }, mfid = { uniqueId }, date = { creationTimeOrEmpty() }, activity = { modificationTime ?: creationTimeOrEmpty() })
     }
     val groupedItems = remember(groupedByKey, sortState) {
         groupedByKey.map { (key, itemsInGroup) ->
-            key to itemsInGroup.applySortState(sortState, name = { name }, mfid = { uniqueId }, date = { creationTimeOrEmpty() })
+            key to itemsInGroup.applySortState(sortState, name = { name }, mfid = { uniqueId }, date = { creationTimeOrEmpty() }, activity = { modificationTime ?: creationTimeOrEmpty() })
         }
     }
     val expandedGroups = rememberSaveable(groupBy, saver = stateMapSaver()) { mutableStateMapOf<String, Boolean>() }
@@ -340,11 +340,11 @@ internal fun DatasetsList(
         } }.entries.sortedBy { it.key.lowercase() }
     }
     val sortedFlatItems = remember(datasets, sortState) {
-        datasets.applySortState(sortState, name = { name }, mfid = { uniqueId }, date = { creationTimeOrEmpty() })
+        datasets.applySortState(sortState, name = { name }, mfid = { uniqueId }, date = { creationTimeOrEmpty() }, activity = { modificationTime ?: creationTimeOrEmpty() })
     }
     val groupedItems = remember(groupedByKey, sortState) {
         groupedByKey.map { (key, itemsInGroup) ->
-            key to itemsInGroup.applySortState(sortState, name = { name }, mfid = { uniqueId }, date = { creationTimeOrEmpty() })
+            key to itemsInGroup.applySortState(sortState, name = { name }, mfid = { uniqueId }, date = { creationTimeOrEmpty() }, activity = { modificationTime ?: creationTimeOrEmpty() })
         }
     }
     val expandedGroups = rememberSaveable(groupBy, saver = stateMapSaver()) { mutableStateMapOf<String, Boolean>() }

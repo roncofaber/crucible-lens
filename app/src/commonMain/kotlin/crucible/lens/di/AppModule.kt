@@ -10,6 +10,7 @@ import crucible.lens.ui.create.CreateSampleViewModel
 import crucible.lens.ui.create.EditResourceViewModel
 import crucible.lens.ui.access.ManageResourceAccessViewModel
 import crucible.lens.ui.detail.ResourceDetailViewModel
+import crucible.lens.ui.detail.LineageViewModel
 import crucible.lens.ui.detail.LinkResourceViewModel
 import crucible.lens.ui.home.HomeViewModel
 import crucible.lens.ui.instruments.InstrumentDetailViewModel
@@ -38,6 +39,7 @@ val appModule = module {
     single { DataSyncManager(get()) }
 
     viewModelOf(::ResourceDetailViewModel)
+    viewModelOf(::LineageViewModel)
     viewModelOf(::LinkResourceViewModel)
     viewModelOf(::HomeViewModel)
     viewModelOf(::AccountViewModel)

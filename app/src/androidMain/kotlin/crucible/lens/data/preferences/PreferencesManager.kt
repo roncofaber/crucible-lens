@@ -180,6 +180,9 @@ class PreferencesManager(
     override val pinnedProjects: StateFlow<Set<String>> = accountState.map { it.second.pinnedProjects }
         .stateIn(scope, SharingStarted.Eagerly, emptySet())
 
+    override val archivedProjects: StateFlow<Set<String>> = accountState.map { it.second.archivedProjects }
+        .stateIn(scope, SharingStarted.Eagerly, emptySet())
+
     override val syncedProjects: StateFlow<Set<String>> = accountState.map { it.second.syncedProjects }
         .stateIn(scope, SharingStarted.Eagerly, emptySet())
 
@@ -235,6 +238,12 @@ class PreferencesManager(
 
     override val resourceHistory: StateFlow<List<HistoryItem>> = accountState.map { it.second.resourceHistory }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    override val recordRecentResources: StateFlow<Boolean> = accountState.map { it.second.recordRecentResources }
+        .stateIn(scope, SharingStarted.Eagerly, true)
+
+    override val preferencesEtag: StateFlow<String?> = accountState.map { it.second.preferencesEtag }
+        .stateIn(scope, SharingStarted.Eagerly, null)
 
     override suspend fun saveApiKey(key: String) {
         credentialManager.save(key)
@@ -341,6 +350,18 @@ class PreferencesManager(
         updateAccountData { it.copy(pinnedProjects = ids) }
     }
 
+    override suspend fun toggleArchivedProject(id: String) {
+        updateAccountData { data ->
+            val current = data.archivedProjects.toMutableSet()
+            if (id in current) current.remove(id) else current.add(id)
+            data.copy(archivedProjects = current)
+        }
+    }
+
+    override suspend fun setArchivedProjects(ids: Set<String>) {
+        updateAccountData { it.copy(archivedProjects = ids) }
+    }
+
     override suspend fun toggleSyncedProject(id: String) {
         updateAccountData { data ->
             val current = data.syncedProjects.toMutableSet()
@@ -363,6 +384,10 @@ class PreferencesManager(
             if (id in current) current.remove(id) else current.add(id)
             data.copy(hiddenInstruments = current)
         }
+    }
+
+    override suspend fun setHiddenInstruments(ids: Set<String>) {
+        updateAccountData { it.copy(hiddenInstruments = ids) }
     }
 
     override suspend fun saveSampleGroupBy(value: String) {
@@ -402,6 +427,10 @@ class PreferencesManager(
         }
     }
 
+    override suspend fun setPinnedInstruments(ids: Set<String>) {
+        updateAccountData { it.copy(pinnedInstruments = ids) }
+    }
+
     override suspend fun saveUserOrcid(orcid: String?) {
         updateAccountData { it.copy(userOrcid = orcid) }
     }
@@ -414,15 +443,43 @@ class PreferencesManager(
         updateAccountData { it.copy(userProfile = null) }
     }
 
+    override suspend fun saveRecordRecentResources(enabled: Boolean) {
+        updateAccountData { it.copy(recordRecentResources = enabled) }
+    }
+
+    override suspend fun savePreferencesEtag(etag: String?) {
+        updateAccountData { it.copy(preferencesEtag = etag) }
+    }
+
     override suspend fun clearHistory() {
-        updateAccountData { it.copy(resourceHistory = emptyList()) }
+        updateAccountData { it.withUpdatedHistory(emptyList()) }
+    }
+
+    override suspend fun removeFromHistory(uuid: String) {
+        updateAccountData { data ->
+            data.withUpdatedHistory(data.resourceHistory.filter { it.uuid != uuid })
+        }
+    }
+
+    override suspend fun mergeHistory(items: List<HistoryItem>) {
+        mergeHistoryIfCurrent(items) { true }
+    }
+
+    override suspend fun mergeHistoryIfCurrent(items: List<HistoryItem>, isCurrent: () -> Boolean) {
+        updateAccountData { data ->
+            if (isCurrent()) data.withUpdatedHistory(mergeHistoryItems(data.resourceHistory, items)) else data
+        }
+    }
+
+    override suspend fun applySyncedPreferences(preferences: SyncedAccountPreferences, etag: String, isCurrent: () -> Boolean) {
+        updateAccountData { data -> if (isCurrent()) data.withSyncedPreferences(preferences, etag) else data }
     }
 
     override suspend fun addToHistory(uuid: String, name: String, resourceType: String?, projectId: String?) {
         updateAccountData { data ->
             val updated = listOf(HistoryItem(uuid, name, System.currentTimeMillis(), resourceType, projectId)) +
                 data.resourceHistory.filter { it.uuid != uuid }
-            data.copy(resourceHistory = updated.take(20))
+            data.withUpdatedHistory(updated.take(AppPreferences.MAX_HISTORY_ITEMS))
         }
     }
 

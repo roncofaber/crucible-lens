@@ -50,7 +50,10 @@ import crucible.lens.data.util.SortField
 import crucible.lens.data.util.SortState
 import crucible.lens.data.util.applySortState
 import crucible.lens.data.util.dateGroupKey
+import crucible.lens.data.util.displayLabel
+import crucible.lens.data.util.formatDateTime
 import crucible.lens.data.util.matchesSearch
+import crucible.lens.data.util.userDisplayName
 import crucible.lens.platform.copyToClipboard
 import crucible.lens.platform.getPlatformContext
 import crucible.lens.platform.shareText
@@ -63,6 +66,7 @@ import crucible.lens.ui.common.CollapsingAppTopBar
 import crucible.lens.ui.common.CopyIdMenuItem
 import crucible.lens.ui.common.EmptyListCard
 import crucible.lens.ui.common.ErrorCard
+import crucible.lens.ui.common.FilterSheet
 import crucible.lens.ui.common.GroupByOption
 import crucible.lens.ui.common.LazyColumnScrollbar
 import crucible.lens.ui.common.LoadState
@@ -99,16 +103,24 @@ fun InstrumentDetailScreen(
     val viewModel: InstrumentDetailViewModel = koinViewModel()
     val repository = koinInject<CrucibleRepository>()
     val prefs = koinInject<AppPreferences>()
-    val instrument by viewModel.instrument.collectAsStateWithLifecycle()
+    val vmInstrument by viewModel.instrument.collectAsStateWithLifecycle()
+    val observedInstrument by repository.observeInstrument(instrumentId).collectAsStateWithLifecycle(
+        initialValue = repository.getCachedInstrument(instrumentId)
+    )
+    val instrument = observedInstrument ?: vmInstrument
     val datasetsState by viewModel.datasetsState.collectAsStateWithLifecycle()
     val paginationState by viewModel.paginationState.collectAsStateWithLifecycle()
+    val activeFilters by viewModel.filters.collectAsStateWithLifecycle()
+    val sortState by viewModel.sortState.collectAsStateWithLifecycle()
+    val facetSuggestions by viewModel.facetSuggestions.collectAsStateWithLifecycle()
+    val facetError by viewModel.facetError.collectAsStateWithLifecycle()
     val loadMoreError = paginationState.loadMoreError
     // Saveable, like ProjectDetailScreen's, so a typed filter survives opening a dataset and
     // coming back — the same reason expandedGroups below is saveable.
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var sortState by remember { mutableStateOf(SortState(SortField.DATE, false)) }
     var groupBy by remember { mutableStateOf(InstrumentDatasetGroupBy.MEASUREMENT) }
     val expandedGroups = rememberSaveable(groupBy, saver = stateMapSaver()) { mutableStateMapOf<String, Boolean>() }
+    var showFilterSheet by remember { mutableStateOf(false) }
 
     var overflowMenuExpanded by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -119,7 +131,13 @@ fun InstrumentDetailScreen(
     val datasets = (datasetsState as? LoadState.Success)?.data ?: emptyList()
     val filteredDatasets = remember(datasetsState, searchQuery, sortState) {
         val filtered = if (searchQuery.isBlank()) datasets else datasets.filter { it.matchesSearch(searchQuery) }
-        filtered.applySortState(sortState, name = { name }, mfid = { uniqueId }, date = { timestamp ?: creationTime ?: "" })
+        filtered.applySortState(
+            sortState,
+            name = { name },
+            mfid = { uniqueId },
+            date = { timestamp ?: creationTime ?: "" },
+            activity = { modificationTime ?: timestamp ?: creationTime ?: "" }
+        )
     }
 
     val groupedDatasets = remember(filteredDatasets, groupBy) {
@@ -132,7 +150,7 @@ fun InstrumentDetailScreen(
                 InstrumentDatasetGroupBy.DATE        -> dateGroupKey(d.timestamp)
                 InstrumentDatasetGroupBy.SESSION     -> d.sessionName ?: "No session"
                 InstrumentDatasetGroupBy.FORMAT      -> d.dataFormat ?: "No format"
-                InstrumentDatasetGroupBy.OWNER       -> d.ownerOrcid ?: "Unknown owner"
+                InstrumentDatasetGroupBy.OWNER       -> d.owner?.let(::userDisplayName) ?: d.ownerOrcid ?: "Unknown owner"
             }
         }.entries.sortedBy { it.key.lowercase() }
     }
@@ -184,6 +202,39 @@ fun InstrumentDetailScreen(
                             }
                         }
                     }
+                    val memberCount = instrument?.members?.size
+                    val roleLabel = instrument?.role?.displayLabel()
+                    val lastActivity = instrument?.lastActivityAt?.takeIf { it.isNotBlank() }
+                    if (memberCount != null || roleLabel != null || lastActivity != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (memberCount != null) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    AppIcon(AppIcons.Team, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                    Text(
+                                        if (memberCount == 1) "1 member" else "$memberCount members",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                            if (memberCount != null && roleLabel != null) {
+                                Text("·", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
+                            if (roleLabel != null) {
+                                Text(roleLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
+                            if ((memberCount != null || roleLabel != null) && lastActivity != null) {
+                                Text("·", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
+                            if (lastActivity != null) {
+                                Text(
+                                    "Active ${formatDateTime(lastActivity).substringBefore(" · ")}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
                 },
                 actions = {
                     IconButton(onClick = onTogglePin) {
@@ -210,11 +261,11 @@ fun InstrumentDetailScreen(
                                     onClick = { overflowMenuExpanded = false; onManageInstrument() }
                                 )
                                 HorizontalDivider()
-                                RefreshMenuItem {
-                                    overflowMenuExpanded = false
-                                    repository.invalidateInstruments()
-                                    viewModel.load(instrumentId, forceRefresh = true)
-                                }
+                            }
+                            RefreshMenuItem {
+                                overflowMenuExpanded = false
+                                repository.invalidateInstruments()
+                                viewModel.load(instrumentId, forceRefresh = true)
                             }
                         }
                     }
@@ -248,8 +299,13 @@ fun InstrumentDetailScreen(
                             },
                             sortState = sortState,
                             onSortStateChange = {
-                                sortState = it
+                                viewModel.setSortState(it)
                                 showToast(platformCtx, "Sorted by ${it.field.label} ${if (it.ascending) "↑" else "↓"}")
+                            },
+                            filterCount = activeFilters.activeCount,
+                            onFilterClick = {
+                                viewModel.loadFacetSuggestions()
+                                showFilterSheet = true
                             }
                         )
                     }
@@ -284,7 +340,7 @@ fun InstrumentDetailScreen(
                                     EmptyListCard(
                                         resourceName = "Datasets",
                                         defaultIcon = AppIcons.Dataset,
-                                        isFiltered = searchQuery.isNotBlank(),
+                                        isFiltered = searchQuery.isNotBlank() || activeFilters.isActive,
                                         emptyMessage = "No datasets found for this instrument.",
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -383,5 +439,19 @@ fun InstrumentDetailScreen(
                 )
             }
         }
+    }
+
+    if (showFilterSheet) {
+        FilterSheet(
+            filters = activeFilters,
+            suggestions = facetSuggestions,
+            suggestionsError = facetError,
+            onRetrySuggestions = { viewModel.loadFacetSuggestions(forceRefresh = true) },
+            onFiltersChanged = { viewModel.loadFacetSuggestions(filters = it) },
+            datasetOnly = true,
+            hideInstrumentFilter = true,
+            onApply = viewModel::setFilters,
+            onDismiss = { showFilterSheet = false }
+        )
     }
 }

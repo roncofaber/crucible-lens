@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,7 +32,11 @@ import crucible.lens.ui.common.CopyIdMenuItem
 import crucible.lens.ui.common.IdText
 import crucible.lens.ui.common.LongPressMenuBox
 import crucible.lens.ui.common.OpenInWebMenuItem
+import crucible.lens.ui.common.RefreshMenuItem
 import crucible.lens.ui.common.ShareMenuItem
+import crucible.lens.ui.common.SwipeAction
+import crucible.lens.ui.common.SwipeToHideItem
+import crucible.lens.ui.common.hideWithUndo
 import crucible.lens.platform.copyToClipboard
 import crucible.lens.platform.buildCrucibleWebUrl
 import crucible.lens.platform.openInBrowser
@@ -49,17 +56,27 @@ fun HistoryScreen(
     onBack: () -> Unit,
     onHome: () -> Unit,
     onSearch: () -> Unit,
-    onItemClick: (String) -> Unit,
+    onItemClick: (HistoryItem) -> Unit,
+    onDeleteItem: (String) -> Unit = {},
+    onRestoreItem: (HistoryItem) -> Unit = {},
     onClearHistory: () -> Unit = {},
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     graphExplorerUrl: String = "",
     modifier: Modifier = Modifier
 ) {
     var sortOrder by remember { mutableStateOf(HistorySortOrder.NEWEST) }
     var overflowExpanded by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val pendingRemove = remember { mutableStateMapOf<String, Boolean>() }
+    val undoGenerations = remember { mutableStateMapOf<String, Int>() }
+    val pullState = rememberPullToRefreshState()
 
-    val sortedHistory = remember(history, sortOrder) {
-        if (sortOrder == HistorySortOrder.NEWEST) history else history.reversed()
+    val visibleHistory = remember(history, sortOrder, pendingRemove.keys.toSet()) {
+        val base = if (sortOrder == HistorySortOrder.NEWEST) history else history.reversed()
+        base.filter { it.uuid !in pendingRemove }
     }
 
     if (showClearConfirm) {
@@ -75,6 +92,7 @@ fun HistoryScreen(
     }
 
     AppScaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             AppTopBar(
                 title = "History",
@@ -91,6 +109,10 @@ fun HistoryScreen(
                             AppIcon(AppIcons.MoreVert)
                         }
                         DropdownMenu(expanded = overflowExpanded, onDismissRequest = { overflowExpanded = false }) {
+                            RefreshMenuItem {
+                                overflowExpanded = false
+                                if (!isRefreshing) onRefresh()
+                            }
                             DropdownMenuItem(
                                 text = { Text(if (sortOrder == HistorySortOrder.NEWEST) "Show oldest first" else "Show newest first") },
                                 leadingIcon = { AppIcon(AppIcons.Sort) },
@@ -113,8 +135,21 @@ fun HistoryScreen(
             )
         }
     ) { padding ->
-        Box(modifier = modifier.fillMaxSize().padding(padding)) {
-            if (history.isEmpty()) {
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            state = pullState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullState,
+                    isRefreshing = isRefreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            },
+            modifier = modifier.fillMaxSize().padding(padding)
+        ) {
+            if (visibleHistory.isEmpty()) {
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(32.dp).align(Alignment.Center),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -134,12 +169,40 @@ fun HistoryScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
-                    items(sortedHistory, key = { it.uuid }) { item ->
-                        HistoryCard(
-                            item = item,
-                            graphExplorerUrl = graphExplorerUrl,
-                            onClick = { onItemClick(item.uuid) }
-                        )
+                    items(visibleHistory, key = { "${it.uuid}:${undoGenerations[it.uuid] ?: 0}" }) { item ->
+                        SwipeToHideItem(
+                            direction = SwipeToDismissBoxValue.EndToStart,
+                            action = SwipeAction(
+                                icon = AppIcons.Delete,
+                                label = "Remove",
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            ),
+                            onDismiss = {
+                                hideWithUndo(
+                                    scope = scope,
+                                    snackbarHostState = snackbarHostState,
+                                    itemLabel = item.name,
+                                    message = "\"${item.name}\" removed",
+                                    onPending = { pending ->
+                                        if (pending) pendingRemove[item.uuid] = true
+                                        else pendingRemove.remove(item.uuid)
+                                    },
+                                    onConfirmedHide = { onDeleteItem(item.uuid) },
+                                    onUndone = {
+                                        onRestoreItem(item)
+                                        undoGenerations[item.uuid] = (undoGenerations[item.uuid] ?: 0) + 1
+                                    }
+                                )
+                            }
+                        ) {
+                            HistoryCard(
+                                item = item,
+                                graphExplorerUrl = graphExplorerUrl,
+                                onClick = { onItemClick(item) },
+                                onDelete = { onDeleteItem(item.uuid) }
+                            )
+                        }
                         HorizontalDivider(modifier = Modifier.padding(start = ListRowDividerInset))
                     }
                 }
@@ -153,7 +216,8 @@ fun HistoryScreen(
 private fun HistoryCard(
     item: HistoryItem,
     graphExplorerUrl: String = "",
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDelete: () -> Unit = {}
 ) {
     val platformContext = getPlatformContext()
     val repository = koinInject<CrucibleRepository>()
@@ -185,9 +249,11 @@ private fun HistoryCard(
     val icon = when (resolvedResourceType) {
         "sample" -> AppIcons.Sample
         "dataset" -> AppIcons.Dataset
+        "project" -> AppIcons.Project
+        "instrument" -> AppIcons.Instrument
         else -> AppIcons.History
     }
-    val webUrl = if (projectId != null && graphExplorerUrl.isNotBlank()) {
+    val webUrl = if (projectId != null && graphExplorerUrl.isNotBlank() && (resolvedResourceType == "sample" || resolvedResourceType == "dataset")) {
         val resourcePath = if (resolvedResourceType == "dataset") "datasets" else "samples"
         buildCrucibleWebUrl(graphExplorerUrl, projectId, resourcePath, item.uuid)
     } else null
@@ -199,6 +265,11 @@ private fun HistoryCard(
                 OpenInWebMenuItem { dismiss(); openInBrowser(platformContext, webUrl) }
                 ShareMenuItem { dismiss(); shareText(platformContext, webUrl, item.name) }
             }
+            DropdownMenuItem(
+                text = { Text("Remove from history") },
+                leadingIcon = { AppIcon(AppIcons.Delete, tint = MaterialTheme.colorScheme.error) },
+                onClick = { dismiss(); onDelete() }
+            )
         }
     ) { onLongClick ->
         ListItem(

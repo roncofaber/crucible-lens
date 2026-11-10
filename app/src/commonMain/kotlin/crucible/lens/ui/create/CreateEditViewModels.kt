@@ -15,6 +15,7 @@ import crucible.lens.data.model.Sample
 import crucible.lens.data.model.SampleCreateRequest
 import crucible.lens.data.model.SampleUpdateRequest
 import crucible.lens.data.model.User
+import crucible.lens.data.model.resolvedInstrumentReference
 import crucible.lens.data.model.resolvedProjectId
 import crucible.lens.ui.common.MetadataWrite
 import kotlinx.serialization.json.JsonObject
@@ -81,7 +82,7 @@ class CreateSampleViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _saveState.value = SaveState.Error("Connection error — check your network")
+                _saveState.value = SaveState.Error("Connection error - check your network")
             }
         }
     }
@@ -117,6 +118,8 @@ class CreateDatasetViewModel(
                 val newUuid = newDataset.uniqueId
                 repository.cacheResource(newUuid, newDataset, writeEpoch)
                 newDataset.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
+                (newDataset.resolvedInstrumentReference ?: request.instrumentMfid ?: request.instrumentId)
+                    ?.let(repository::invalidateInstrumentDatasets)
 
                 val fileFailures = mutableListOf<DatasetFileUploadResult.Failure>()
                 files.forEach { file ->
@@ -159,7 +162,7 @@ class CreateDatasetViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _saveState.value = SaveState.Error("Connection error — check your network")
+                _saveState.value = SaveState.Error("Connection error - check your network")
             }
         }
     }
@@ -313,7 +316,7 @@ class CreateProjectViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _saveState.value = SaveState.Error("Connection error — check your network")
+                _saveState.value = SaveState.Error("Connection error - check your network")
             }
         }
     }
@@ -354,6 +357,7 @@ class EditResourceViewModel(
                 when (val resp = apiClient.service.updateSample(uuid, request)) {
                     is ApiResult.Success -> {
                         var sample = resp.data
+                        sample.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
                         if (metadataWrite != null) {
                             val metaResp = when (metadataWrite) {
                                 is MetadataWrite.Merge -> apiClient.service.patchResourceMetadata(uuid, metadataWrite.updates)
@@ -376,7 +380,7 @@ class EditResourceViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _saveState.value = SaveState.Error("Connection error — check your network")
+                _saveState.value = SaveState.Error("Connection error - check your network")
             }
         }
     }
@@ -396,6 +400,8 @@ class EditResourceViewModel(
                 when (val resp = apiClient.service.updateDataset(uuid, request)) {
                     is ApiResult.Success -> {
                         var dataset = resp.data
+                        dataset.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
+                        dataset.resolvedInstrumentReference?.let(repository::invalidateInstrumentDatasets)
                         if (newInstrumentMfid != null) {
                             when (val assignment = apiClient.service.assignDatasetInstrument(uuid, newInstrumentMfid)) {
                                 is ApiResult.Success -> {
@@ -438,7 +444,7 @@ class EditResourceViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _saveState.value = SaveState.Error("Connection error — check your network")
+                _saveState.value = SaveState.Error("Connection error - check your network")
             }
         }
     }
@@ -468,14 +474,21 @@ class EditResourceViewModel(
             try {
                 when (val result = apiClient.service.reassignResourceProject(uuid, preview.newProjectId, confirm = true)) {
                     is ApiResult.Success -> {
+                        val resolvedNewProjectId = result.data.newProjectId.ifBlank { preview.newProjectId }
                         val moved = when (val resource = repository.getCachedResource(uuid)) {
-                            is Sample -> resource.copy(projectId = result.data.newProjectId, project = null)
-                            is Dataset -> resource.copy(projectId = result.data.newProjectId, project = null)
+                            is Sample -> resource.copy(projectId = resolvedNewProjectId, project = null)
+                            is Dataset -> resource.copy(projectId = resolvedNewProjectId, project = null)
                             else -> null
                         }
                         if (moved != null) repository.cacheResource(uuid, moved, writeEpoch)
-                        result.data.previousProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
-                        repository.invalidateProjectData(result.data.newProjectId, writeEpoch)
+                        listOfNotNull(
+                            result.data.previousProjectId,
+                            result.data.previousProjectMfid,
+                            resolvedNewProjectId,
+                            result.data.newProjectMfid
+                        ).filter { it.isNotBlank() }.distinct().forEach {
+                            repository.invalidateProjectData(it, writeEpoch)
+                        }
                         _projectMoveState.value = ProjectMoveState.Success(result.data)
                     }
                     is ApiResult.Error -> _projectMoveState.value = ProjectMoveState.Error(projectMoveError(result.code))

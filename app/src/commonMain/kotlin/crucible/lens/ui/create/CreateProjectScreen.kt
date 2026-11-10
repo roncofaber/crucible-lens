@@ -1,4 +1,5 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:Suppress("DEPRECATION")
+@file:OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 package crucible.lens.ui.create
 
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -13,7 +14,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crucible.lens.data.util.userDisplayName
 import crucible.lens.ui.common.ResolvedPicker
 import crucible.lens.ui.common.SearchPickerField
@@ -34,8 +37,8 @@ fun CreateProjectScreen(
     onHome: () -> Unit = {}
 ) {
     val createViewModel: CreateProjectViewModel = koinViewModel()
-    val form by createViewModel.formState.collectAsState()
-    val saveState by createViewModel.saveState.collectAsState()
+    val form by createViewModel.formState.collectAsStateWithLifecycle()
+    val saveState by createViewModel.saveState.collectAsStateWithLifecycle()
     val isSaving = saveState is SaveState.Saving
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -50,6 +53,10 @@ fun CreateProjectScreen(
     val hasUnsavedChanges = form.projectId.isNotBlank() || form.title.isNotBlank() ||
         form.organization.isNotBlank() || form.leadUsername.isNotBlank()
     var pendingNavigation by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    BackHandler(enabled = hasUnsavedChanges && !isSaving) {
+        pendingNavigation = onBack
+    }
 
     pendingNavigation?.let { action ->
         DiscardChangesDialog(

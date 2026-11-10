@@ -4,36 +4,26 @@
 
 ### Added
 
-- The QR scanner now accepts trusted Crucible Web links and verifies their extracted resource or project identifier through the authenticated API before opening it
-- Project pages now show resources assigned to the project together with resources shared with it
-- Search filters now suggest existing measurement, data format, session, and sample type values while still accepting new values
-- Authorized dataset managers can now assign a different registered instrument while editing a dataset
-- Platform administrators can create service accounts, change their platform roles, and rotate one-time API keys from Settings
-- Search filters now include visibility, resources owned by the signed-in account, and missing scientific fields
-- Authorized dataset editors can rename thumbnails or replace their images
+- Search, project, and instrument filters now offer contextual facet counts, visibility and ownership filters, missing-field filters, activity sorting, and dataset keyword/data type filters
+- Recent browsing history and pinned, archived, or hidden projects and instruments now synchronize across devices, with history removal and a recording toggle
+- Sample and dataset pages now offer multi-hop lineage exploration and deletion impact previews, with deletion review queues for eligible reviewers
+- Instrument browsing now offers ownership and maintenance filters, role visibility, and user/project membership management
+- Eligible administrators can manage service accounts and one-time keys, inspect API-key activity, and enable session-scoped Elevated Admin Mode
 
 ### Changed
 
 - Dataset file uploads now transfer signed parts in parallel and resume interrupted sessions without re-uploading completed parts
-
-- Dataset views now show current project and instrument names and use stable references when opening their details
-- Resource linking now searches the assigned project by its stable identity, keeping results correct after project ID changes
-- Sample and dataset creation now submits stable project and instrument identities when available
-- Create actions now follow the permissions reported for the signed-in account
-- Resource detail opens a bounded server-anchored sibling window when the project collection is not already cached
-- Instrument operator selection now searches service accounts as you type
+- Projects combine assigned and shared resources; project, instrument, owner, and resource associations stay current after renames or edits
+- Create and management actions follow account permissions, including dataset instrument reassignment, thumbnail editing, and service-account role limits
+- Resource browsing supports trusted Crucible Web QR links and bounded sibling navigation; instrument operator selection searches service accounts as you type
 
 ### Fixed
 
+- Create and edit forms retain fields across metadata and file selection and avoid duplicate records when retrying failed metadata saves
+- Account and management screens retain loaded content during partial refresh failures and reject stale responses or overlapping edits
+- API compatibility fixes cover pagination, join requests, identity links, owner/date filters, and connection diagnostics
 - Android backups exclude legacy credentials and WebView state
 - iOS offline project data survives system cache cleanup, and sharing and image picking work over active sheets and on iPad
-
-- Owner and date filters now use the current API contract, including stable owner identities and UTC timestamps
-- Connection diagnostics now show the deployed API version, database status, latency, and schema revisions even when readiness is degraded
-- Service accounts can no longer be assigned project roles above Contributor
-- Project pages keep successfully loaded shared samples or datasets visible when the other shared collection fails
-- Service-account administration now preserves its list during refreshes and prevents stale account details from replacing the current selection
-- Thumbnail controls now prevent overlapping edits and deletions while a change is in progress
 
 ## [0.9.0-alpha.1] - 2026-09-01
 

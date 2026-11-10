@@ -7,6 +7,7 @@ import crucible.lens.data.model.DatasetInstrumentAssignment
 import crucible.lens.data.model.FacetBucket
 import crucible.lens.data.model.HealthStatus
 import crucible.lens.data.model.SampleCreateRequest
+import crucible.lens.data.model.SampleFacetField
 import crucible.lens.data.model.PlatformRole
 import crucible.lens.data.model.ServiceAccountRoleUpdateRequest
 import crucible.lens.data.model.ThumbnailUpdateRequest
@@ -192,6 +193,114 @@ class CrucibleApiServiceCurrentContractTest {
     }
 
     @Test
+    fun facetQueriesIncludeContextAndOmitTargetFieldConstraint() = runTest {
+        val requests = mutableListOf<Map<String, String>>()
+        val engine = MockEngine { request ->
+            requests += request.url.parameters.entries().associate { it.key to it.value.single() }
+            val content = if (request.url.encodedPath.endsWith("/datasets/facets")) {
+                """{"field":"measurement","next_cursor":null,"data":[{"value":"XAS","label":"X-Ray Absorption","secondary_label":"Beamline 7","count":12}]}"""
+            } else {
+                """{"field":"sample_type","limit":1000,"next_cursor":null,"items":[{"value":"thin_film","label":"Thin Film","count":7}]}"""
+            }
+            respond(content, HttpStatusCode.OK, jsonHeaders())
+        }
+        val service = apiClient(engine).service
+
+        val datasetQuery = DatasetCollectionQuery(
+            resource = ResourceCollectionQuery(
+                projectId = "proj-1",
+                visibility = ResourceVisibility.Private,
+                affiliation = ResourceAffiliation.Owner,
+                creationTimeGte = "2026-01-01T00:00:00Z"
+            ),
+            instrumentMfid = "inst-mfid",
+            measurement = "XRD",
+            measurementIsNull = true,
+            dataFormat = "h5"
+        )
+        val datasetResult = service.getDatasetFacetValues(DatasetFacetField.Measurement, datasetQuery)
+        val datasetBuckets = assertIs<ApiResult.Success<List<FacetBucket>>>(datasetResult).data
+
+        val sampleQuery = SampleCollectionQuery(
+            resource = ResourceCollectionQuery(
+                projectId = "proj-1",
+                projectMfidIsNull = true
+            ),
+            sampleType = "powder",
+            sampleTypeIsNull = true
+        )
+        val sampleResult = service.getSampleFacetValues(SampleFacetField.SampleType, sampleQuery)
+        val sampleBuckets = assertIs<ApiResult.Success<List<FacetBucket>>>(sampleResult).data
+
+        assertEquals("proj-1", requests[0]["project_id"])
+        assertEquals("inst-mfid", requests[0]["instrument_mfid"])
+        assertEquals("h5", requests[0]["data_format"])
+        assertEquals("private", requests[0]["visibility"])
+        assertEquals("owner", requests[0]["affiliation"])
+        assertEquals("2026-01-01T00:00:00Z", requests[0]["creation_time_gte"])
+        assertFalse("measurement" in requests[0])
+        assertFalse("measurement_is_null" in requests[0])
+
+        assertEquals(1, datasetBuckets.size)
+        assertEquals("XAS", datasetBuckets[0].value)
+        assertEquals("X-Ray Absorption", datasetBuckets[0].displayLabel)
+        assertEquals("Beamline 7", datasetBuckets[0].secondaryLabel)
+        assertEquals(12, datasetBuckets[0].count)
+
+        assertEquals("proj-1", requests[1]["project_id"])
+        assertEquals("true", requests[1]["project_mfid_is_null"])
+        assertFalse("sample_type" in requests[1])
+        assertFalse("sample_type_is_null" in requests[1])
+        assertEquals(7, sampleBuckets.single().count)
+    }
+
+    @Test
+    fun normalizeFacetBucketsDeduplicatesAndSumsCounts() {
+        val normalized = normalizeFacetBuckets(
+            listOf(
+                FacetBucket(value = "XRD", label = "", count = 3),
+                FacetBucket(value = " XRD ", label = "X-Ray Diffraction", secondaryLabel = "ALS", count = 5),
+                FacetBucket(value = "AFM", label = "AFM", count = 2),
+                FacetBucket(value = "   ", label = "blank", count = 9)
+            )
+        )
+
+        assertEquals(listOf("AFM", "XRD"), normalized.map { it.value })
+        assertEquals(listOf(2, 8), normalized.map { it.count })
+        assertEquals("X-Ray Diffraction", normalized[1].displayLabel)
+        assertEquals("ALS", normalized[1].secondaryLabel)
+    }
+
+    @Test
+    fun instrumentDatasetsPageForwardsContextualFilters() = runTest {
+        var capturedParams: Map<String, String> = emptyMap()
+        val engine = MockEngine { request ->
+            assertEquals("/api/datasets", request.url.encodedPath)
+            capturedParams = request.url.parameters.entries().associate { it.key to it.value.single() }
+            respond("""{"limit":100,"next_cursor":"c2","items":[]}""", HttpStatusCode.OK, jsonHeaders())
+        }
+        val service = apiClient(engine).service
+
+        service.getInstrumentDatasetsPage(
+            instrumentMfid = "inst-123",
+            cursor = "c1",
+            limit = 100,
+            query = DatasetCollectionQuery(
+                resource = ResourceCollectionQuery(projectId = "proj-abc"),
+                measurement = "XAS",
+                dataFormat = "nexus"
+            )
+        )
+
+        assertEquals("inst-123", capturedParams["instrument_mfid"])
+        assertEquals("c1", capturedParams["cursor"])
+        assertEquals("100", capturedParams["limit"])
+        assertEquals("proj-abc", capturedParams["project_id"])
+        assertEquals("XAS", capturedParams["measurement"])
+        assertEquals("nexus", capturedParams["data_format"])
+    }
+
+    @Test
     fun datasetInstrumentAssignmentUsesDedicatedRoute() = runTest {
         val engine = MockEngine { request ->
             assertEquals(HttpMethod.Put, request.method)
@@ -253,6 +362,78 @@ class CrucibleApiServiceCurrentContractTest {
         assertEquals("error", health.database.status)
         assertEquals(12.5, health.database.latencyMs)
         assertEquals(listOf("revision-a"), health.database.schemaRevisions)
+    }
+
+    @Test
+    fun datasetCollectionQuerySendsKeywordDataTypeAndExplicitSort() = runTest {
+        val parameters = mutableListOf<Map<String, String>>()
+        val engine = MockEngine { request ->
+            parameters += request.url.parameters.entries().associate { it.key to it.value.single() }
+            respond("""{"limit":100,"next_cursor":null,"items":[]}""", HttpStatusCode.OK, jsonHeaders())
+        }
+        val service = apiClient(engine).service
+
+        service.getFilteredDatasets(
+            DatasetCollectionQuery(
+                resource = ResourceCollectionQuery(
+                    sort = "updated",
+                    direction = PageDirection.Ascending
+                ),
+                instrumentMfid = "inst-1",
+                keyword = "perovskite",
+                dataType = "raw"
+            )
+        )
+        service.getFilteredDatasets(
+            DatasetCollectionQuery(
+                resource = ResourceCollectionQuery(direction = PageDirection.Ascending)
+            )
+        )
+
+        assertEquals("updated", parameters[0]["sort"])
+        assertEquals("asc", parameters[0]["direction"])
+        assertEquals("perovskite", parameters[0]["keyword"])
+        assertEquals("raw", parameters[0]["data_type"])
+
+        assertFalse("sort" in parameters[1])
+        assertFalse("direction" in parameters[1])
+    }
+
+    @Test
+    fun facetBucketsDeserializeAndPreserveNestedOwnerInstrumentAndProject() = runTest {
+        val engine = MockEngine {
+            respond(
+                content = """
+                    {
+                      "field": "owner",
+                      "limit": 1000,
+                      "next_cursor": null,
+                      "items": [
+                        {
+                          "value": "user-mfid-1",
+                          "label": "",
+                          "count": 2,
+                          "owner": {"unique_id": "user-mfid-1", "username": "alice", "first_name": "Alice", "last_name": "Smith"}
+                        },
+                        {
+                          "value": "user-mfid-1",
+                          "label": "Alice Smith",
+                          "count": 3
+                        }
+                      ]
+                    }
+                """.trimIndent(),
+                status = HttpStatusCode.OK,
+                headers = jsonHeaders()
+            )
+        }
+        val result = apiClient(engine).service.getDatasetFacetValues(DatasetFacetField.Owner)
+        val bucket = normalizeFacetBuckets(assertIs<ApiResult.Success<List<FacetBucket>>>(result).data).single()
+
+        assertEquals("user-mfid-1", bucket.value)
+        assertEquals("Alice Smith", bucket.displayLabel)
+        assertEquals(5, bucket.count)
+        assertEquals("alice", bucket.owner?.username)
     }
 
     private fun apiClient(engine: MockEngine) = ApiClient.withEngine(engine).apply {

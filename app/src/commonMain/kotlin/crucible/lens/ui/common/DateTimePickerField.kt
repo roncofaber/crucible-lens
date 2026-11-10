@@ -36,14 +36,16 @@ fun DateTimePickerField(
         else try {
             LocalDateTime.parse(value)
         } catch (_: Exception) {
-            null
+            try {
+                Instant.parse(value).toLocalDateTime(TimeZone.UTC)
+            } catch (_: Exception) {
+                null
+            }
         }
     }
-    // Creating → default to now; editing → default to existing value
+    // Creating -> default to now; editing -> default to existing value
     val pickerDefault = remember(parsedValue) {
-        parsedValue ?: LocalDateTime.parse(
-            Clock.System.now().toLocalDateTime(TimeZone.UTC).toString()
-        )
+        parsedValue ?: Clock.System.now().toLocalDateTime(TimeZone.UTC)
     }
 
     var showDatePicker by remember { mutableStateOf(false) }
@@ -67,6 +69,9 @@ fun DateTimePickerField(
     val datePickerState = rememberDatePickerState(
         initialSelectedDateMillis = pickerDefault.date.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds()
     )
+    LaunchedEffect(pickerDefault) {
+        datePickerState.selectedDateMillis = pickerDefault.date.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds()
+    }
 
     OutlinedTextField(
         value = displayText,
