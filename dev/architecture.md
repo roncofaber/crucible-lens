@@ -100,7 +100,7 @@ All JSON models use `@Serializable` + `@SerialName("snake_case")`. The decoder s
 
 ## API (`data/api/`)
 
-Ktor-based `CrucibleApiService`. The base URL and manual API key are user-configurable. The default is `https://crucible.lbl.gov/api/v4/`; stored official `/api/v2/` and `/api/v3/` URLs migrate to it, and a browser session issued for a retired URL is revoked at the new issuer and ended locally, so the user signs in again. Authenticated requests use Bearer authorization with either an API key or an OAuth access token, plus `Crucible-Privilege-Mode: <normal|elevated>` (defaulting to `normal` and resetting on credential or server changes). Redirects are disabled for authenticated API calls.
+Ktor-based `CrucibleApiService`. The base URL is user-configurable. The default is `https://crucible.lbl.gov/api/v4/`; stored official `/api/v2/` and `/api/v3/` URLs migrate to it, and a browser session issued for a retired URL is revoked at the new issuer and ended locally, so the user signs in again. Authenticated requests use Bearer authorization with the OAuth access token, plus `Crucible-Privilege-Mode: <normal|elevated>` (defaulting to `normal` and resetting on credential or server changes). Redirects are disabled for authenticated API calls.
 
 ### Browser authentication (`data/auth/`)
 
@@ -108,13 +108,13 @@ Ktor-based `CrucibleApiService`. The base URL and manual API key are user-config
 
 `OAuthClient` performs discovery, URL-encoded token exchange, refresh, and revocation on a separate client without redirects or request logging. Metadata must identify the configured HTTPS issuer, advertise S256 and public-client authentication, and keep endpoints within that API. The public client sends `client_id` without a secret. The protocol follows nano-crucible's current browser flow; native callback deployment requirements are in [platform parity](platform-parity.md#browser-sign-in-deployment).
 
-Both access and refresh tokens, expiry, issuer, a stable session ID, and the token response's `user_unique_id` and `auth_time` are serialized into the existing `SecureCredentialStore`. Legacy raw API keys still load. OAuth tokens never appear in the editable API-key preference or in synced account preferences. Android uses Keystore-backed AES-GCM; iOS uses a device-only Keychain item.
+Both access and refresh tokens, expiry, issuer, a stable session ID, and the token response's `user_unique_id` and `auth_time` are serialized into the existing `SecureCredentialStore`. Lens accepts no API keys: when an earlier version's saved key loads, `NavGraph` signs out, clears caches, and asks the user to sign in with the browser. OAuth tokens never appear in synced account preferences. Android uses Keystore-backed AES-GCM; iOS uses a device-only Keychain item.
 
 `ApiClient` uses Ktor's `HttpSend` interceptor to obtain a token before each request and retry a 401 once, except a step-up challenge (`WWW-Authenticate` error `insufficient_user_authentication`), which neither refreshes nor ends the session and surfaces as `ApiResult.Error.recentSignInRequired`. `OAuthSessionManager` serializes rotation with a mutex, refreshes within sixty seconds of expiry, persists the new token pair, and rejects stale session or server requests. A stable session ID keeps refreshes from clearing caches or restarting project synchronization. An invalid refresh grant or a failure to save rotated tokens ends the local session; transient network failures preserve it. Token exchange and rotation finish persistence or revocation despite caller cancellation.
 
 Routes that need a sign-in within ten minutes (service-account creation, key rotation, and promotion to administrator) offer Sign in again, which opens `Screen.BrowserLogin` with `stepUp=true`. The step-up attempt adds `max_age=0` and `required_user`, requires the returned `user_unique_id` to match and `auth_time` to be no earlier than the attempt start (30 seconds of tolerance), keeps the session ID and account state, and revokes the replaced refresh token; a mismatch revokes the new tokens and keeps the existing session. The user then repeats the action.
 
-Logout clears local credentials and account state, then attempts refresh-token revocation. A failed remote revocation is reported while local logout remains effective. Switching API servers or entering an API key ends the previous browser session. Browser/provider cookies belong to the system browser and are not cleared by app logout. Servers without OAuth discovery offer manual API-key sign-in.
+Logout clears local credentials and account state, then attempts refresh-token revocation. A failed remote revocation is reported while local logout remains effective. Switching API servers ends the previous browser session. Browser/provider cookies belong to the system browser and are not cleared by app logout. A server without OAuth discovery cannot be signed in to.
 
 Every response is wrapped - always branch on both arms:
 
@@ -306,7 +306,7 @@ Account-derived preferences are stored as one serialized `AccountPreferencesData
 fresh - it's only called on a share/download tap, never from a preload, so there's no repeated read a
 cache would help.
 
-`invalidateAll()` clears every cache above in one call (logout, API key change, Cache settings'
+`invalidateAll()` clears every cache above in one call (logout, account change, Cache settings'
 "Clear All Cache" - which also clears `PersistentProjectCache` separately, since that tier isn't
 owned here). `getCacheStats()` returns a snapshot for that same screen.
 
@@ -348,8 +348,7 @@ are exactly `AccountScreen`'s own edit mode, entered automatically and rendered 
 screens share the field UI (`ProfileEditFields`) and the username format regex (`USERNAME_PATTERN`,
 in `AccountViewModel.kt`). `NavGraph.kt` gates every screen (deep links included) with a top-level
 `LaunchedEffect(apiKey, userProfile)`: if the signed-in user's profile has no username or email, it
-navigates to `Screen.CompleteProfile`, whether the sign-in used the browser or a pasted API key (both funnel
-into the same `userProfile` flow this effect watches). "Skip for now" sets
+navigates to `Screen.CompleteProfile`. "Skip for now" sets
 `ProfileCompletionGate.skippedThisLaunch` (a plain in-memory object, same convention as
 `DuplicateHolder`/`MetadataHolder` - never persisted, so the prompt reappears every launch until a
 username is saved).
@@ -485,7 +484,7 @@ A platform-agnostic interface backed by DataStore on Android and NSUserDefaults 
 
 | Scope | Values | Storage |
 |---|---|---|
-| Credential | Manual API key or OAuth token pair, expiry, issuer, session ID, account unique ID, and sign-in time | `SecureCredentialStore`: Android Keystore-backed AES-GCM or an iOS device-only Keychain item. The legacy `api_key` preference is removed only after verified migration. |
+| Credential | OAuth token pair, expiry, issuer, session ID, account unique ID, and sign-in time; a key saved by an earlier version is cleared at launch | `SecureCredentialStore`: Android Keystore-backed AES-GCM or an iOS device-only Keychain item. The legacy `api_key` preference is removed only after verified migration. |
 | Account selection | Active account ID | Global preference used to select a hashed `account_preferences_{sha256}` record. Identity preference is `uniqueId` (ORCID or MFID), username, then email. |
 | Account-specific | User profile and ORCID, last visited resource, pinned, archived, and synced projects, sync setup, pinned and hidden instruments, recent-resource recording toggle (`recordRecentResources`), preferences ETag (`preferencesEtag`), and resource history | One serialized `AccountPreferencesData` record per account. Switching or signing out replaces the active flows so data cannot leak between accounts. Cross-device preferences (`pinned_projects`, `archived_projects`, `record_recent_resources`, `lens.pinned_instruments`, `lens.hidden_instruments`) and recent resource history sync with `/account/preferences` and `/account/recent-resources`. |
 | App-wide | API and Graph Explorer URLs, theme mode, accent and contrast, dynamic color, floating scan button, group-by settings, default project tab, and search result limits | Platform preference store, shared across accounts. |

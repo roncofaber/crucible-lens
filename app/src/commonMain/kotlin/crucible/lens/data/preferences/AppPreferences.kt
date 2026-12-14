@@ -49,7 +49,6 @@ interface AppPreferences {
     val projectResultLimit: StateFlow<Int>
 
     // Saves
-    suspend fun saveApiKey(key: String)
     suspend fun saveOAuthSession(session: crucible.lens.data.auth.OAuthSession)
     suspend fun activateAccount(accountId: String)
     suspend fun deactivateAccount()

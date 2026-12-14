@@ -47,7 +47,7 @@ internal data class OAuthMetadata(
     fun validate(apiBaseUrl: String) {
         val expected = normalizedIssuer(apiBaseUrl)
         require(issuer == expected && includesIssuer && "S256" in challengeMethods && "none" in authMethods) {
-            "This server does not support secure browser sign-in. You can use an API key instead."
+            "This server does not support secure browser sign-in."
         }
         listOf(authorizationEndpoint, tokenEndpoint, revocationEndpoint).forEach {
             require(isApiUrl(it, expected) && Url(it).parameters.isEmpty() && Url(it).fragment.isEmpty()) {

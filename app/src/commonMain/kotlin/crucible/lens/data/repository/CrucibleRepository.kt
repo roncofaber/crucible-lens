@@ -97,7 +97,7 @@ internal fun mergeInstrumentDatasetPage(
 }
 
 private fun httpError(code: Int): ResourceResult.Error = when (code) {
-    401, 403 -> ResourceResult.Error("Access denied (HTTP $code) - check your API key")
+    401, 403 -> ResourceResult.Error("Access denied (HTTP $code) - sign in again")
     404      -> ResourceResult.Error("Resource not found")
     in 500..599 -> ResourceResult.Error("Server error (HTTP $code) - try again later")
     else        -> ResourceResult.Error("Request failed (HTTP $code)")
@@ -1283,7 +1283,7 @@ class CrucibleRepository(
         datasetFileCount = datasetFilesObservableCache.size
     )
 
-    /** Evicts every cache this repository owns — for logout, API key change, or a manual "clear cache" action. */
+    /** Evicts every cache this repository owns — for logout, account change, or a manual "clear cache" action. */
     fun invalidateAll() {
         cacheEpoch.advance()
         resourceObservableCache.invalidateAll()

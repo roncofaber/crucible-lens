@@ -153,13 +153,6 @@ class IosAppPreferences(
 
     // ── Save operations ───────────────────────────────────────────────────────
 
-    override suspend fun saveApiKey(key: String) {
-        credentialManager.save(key)
-        settings.remove("api_key")
-        _oauthSession.value = null
-        _apiKey.value = key.takeIf { it.isNotBlank() }
-    }
-
     override suspend fun saveOAuthSession(session: crucible.lens.data.auth.OAuthSession) {
         credentialManager.save(encodeCredentials(session))
         settings.remove("api_key")

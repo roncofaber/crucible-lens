@@ -218,7 +218,6 @@ internal class FakePhase2AppPreferences : AppPreferences {
     override val peopleResultLimit = MutableStateFlow(AppPreferences.DEFAULT_SEARCH_RESULT_LIMIT)
     override val projectResultLimit = MutableStateFlow(AppPreferences.DEFAULT_SEARCH_RESULT_LIMIT)
 
-    override suspend fun saveApiKey(key: String) { oauthSession.value = null; apiKey.value = key }
     override suspend fun activateAccount(accountId: String) { activeAccountId.value = accountId }
     override suspend fun deactivateAccount() { activeAccountId.value = null }
     override suspend fun saveApiBaseUrl(url: String) { apiBaseUrl.value = url }

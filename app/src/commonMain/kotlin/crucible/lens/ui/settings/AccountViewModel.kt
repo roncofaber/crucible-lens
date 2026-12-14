@@ -107,7 +107,6 @@ class AccountViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val currentApiKey: StateFlow<String?> = prefs.apiKey
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val oauthSession = prefs.oauthSession
@@ -181,8 +180,7 @@ class AccountViewModel(
             if (cached != null) {
                 _profileState.value = ProfileUiState.Loaded(cached)
             } else {
-                val apiKey = prefs.apiKey.first()
-                if (apiKey.isNullOrBlank() && sessions.session == null) {
+                if (sessions.session == null) {
                     _profileState.value = ProfileUiState.NotLoggedIn
                     return@launch
                 }
@@ -195,8 +193,7 @@ class AccountViewModel(
 
     private suspend fun fetchProfileFromApi() {
         val authenticationId = apiClient.getAuthenticationId()
-        val apiKey = prefs.apiKey.first()
-        if (apiKey.isNullOrBlank() && sessions.session == null) {
+        if (sessions.session == null) {
             _profileState.value = ProfileUiState.NotLoggedIn
             repository.invalidateMyJoinRequests()
             repository.invalidateDeletionRequests()
@@ -424,33 +421,6 @@ class AccountViewModel(
                     val reason = if (result.code == 409) SaveErrorReason.UsernameTaken else SaveErrorReason.Generic
                     _editState.value = EditUiState.SaveError(draft, reason)
                 }
-            }
-        }
-    }
-
-    fun saveApiKey(key: String) {
-        profileJob?.cancel()
-        viewModelScope.launch {
-            try {
-                sessions.useApiKey(key)
-                _credentialError.value = null
-            } catch (error: kotlinx.coroutines.CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                _credentialError.value = "Could not save the API key securely. Please try again."
-                return@launch
-            }
-            apiClient.setApiKey(key)
-            repository.invalidateAll()
-            _editState.value = EditUiState.Idle
-            if (key.isBlank()) {
-                _profileState.value = ProfileUiState.NotLoggedIn
-                _joinRequestsState.value = JoinRequestsUiState.Idle
-                _deletionRequestsState.value = JoinRequestsUiState.Idle
-                _reviewerInfo.value = emptyMap()
-            } else {
-                _profileState.value = ProfileUiState.Loading
-                fetchProfileFromApi()
             }
         }
     }

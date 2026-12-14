@@ -64,16 +64,12 @@ fun AccountScreen(
     val privilegeMode by viewModel.privilegeMode.collectAsStateWithLifecycle()
     val recordRecentResources by viewModel.recordRecentResources.collectAsStateWithLifecycle()
     var showSignOutDialog by remember { mutableStateOf(false) }
-    var advancedExpanded by remember { mutableStateOf(false) }
     var joinRequestsExpanded by remember { mutableStateOf(false) }
     var reviewableDeletionExpanded by remember { mutableStateOf(true) }
     var submittedDeletionExpanded by remember { mutableStateOf(false) }
     var pendingDeletionReview by remember { mutableStateOf<Pair<DeletionRequestRead, DeletionReviewDecision>?>(null) }
-    val currentApiKey by viewModel.currentApiKey.collectAsStateWithLifecycle()
     val oauthSession by viewModel.oauthSession.collectAsStateWithLifecycle()
     val credentialError by viewModel.credentialError.collectAsStateWithLifecycle()
-    var apiKeyInput by remember { mutableStateOf("") }
-    var apiKeyVisible by remember { mutableStateOf(false) }
 
     val isEditing = editState !is EditUiState.Idle
     val isSaving = editState is EditUiState.Saving
@@ -87,14 +83,7 @@ fun AccountScreen(
         activeDraft.usernameCheck !is UsernameCheckState.Taken &&
         usernameFormatValid
 
-    LaunchedEffect(currentApiKey) {
-        if (currentApiKey.isNullOrBlank()) {
-            apiKeyInput = ""
-        } else if (apiKeyInput.isEmpty()) {
-            apiKeyInput = currentApiKey!!
-        }
-    }
-    LaunchedEffect(currentApiKey, oauthSession?.sessionId) { viewModel.loadProfile() }
+    LaunchedEffect(oauthSession?.sessionId) { viewModel.loadProfile() }
 
     if (showSignOutDialog) {
         ConfirmationDialog(
@@ -182,15 +171,7 @@ fun AccountScreen(
             when (profileState) {
                 is ProfileUiState.Idle, is ProfileUiState.Loading -> LoadingContent(title = "Loading account")
                 is ProfileUiState.NotLoggedIn -> NotLoggedInCard(
-                    onNavigateToBrowserLogin = onNavigateToBrowserLogin,
-                    apiKeyInput = apiKeyInput,
-                    apiKeyVisible = apiKeyVisible,
-                    onApiKeyChanged = { apiKeyInput = it },
-                    onApiKeyVisibilityToggle = { apiKeyVisible = !apiKeyVisible },
-                    onApiKeySave = {
-                        onAccountCredentialsChanging()
-                        viewModel.saveApiKey(apiKeyInput.trim())
-                    }
+                    onNavigateToBrowserLogin = onNavigateToBrowserLogin
                 )
                 is ProfileUiState.Error -> {
                     ErrorCard(
@@ -289,71 +270,6 @@ fun AccountScreen(
                             AppIcon(AppIcons.SignOut, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Sign out")
-                        }
-
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier
-                                    .padding(horizontal = 16.dp)
-                                    .animateContentSize(StandardSizeAnim)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { advancedExpanded = !advancedExpanded }
-                                        .padding(vertical = 16.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        "Advanced",
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                    ExpandChevron(expanded = advancedExpanded)
-                                }
-                                if (advancedExpanded) {
-                                    val apiKeyPlatformCtx = getPlatformContext()
-                                    Text(
-                                        "Manually set API key",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(bottom = 8.dp)
-                                    )
-                                    OutlinedTextField(
-                                        value = apiKeyInput,
-                                        onValueChange = { apiKeyInput = it },
-                                        label = { Text("API key") },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true,
-                                        visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                        trailingIcon = {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                IconButton(
-                                                    onClick = { copyToClipboard(apiKeyPlatformCtx, apiKeyInput) },
-                                                    enabled = apiKeyInput.isNotBlank()
-                                                ) {
-                                                    AppIcon(AppIcons.CopyToClipboard)
-                                                }
-                                                IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
-                                                    AppIcon(if (apiKeyVisible) AppIcons.HideContent else AppIcons.ShowContent)
-                                                }
-                                            }
-                                        }
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    Button(
-                                        onClick = {
-                                            onAccountCredentialsChanging()
-                                            viewModel.saveApiKey(apiKeyInput.trim())
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        enabled = apiKeyInput.isNotBlank()
-                                    ) {
-                                        Text("Apply key")
-                                    }
-                                    Spacer(Modifier.height(16.dp))
-                                }
-                            }
                         }
 
                         when (val requestsState = joinRequestsState) {
@@ -729,14 +645,7 @@ private fun JoinRequestRow(request: JoinRequest, reviewer: User?, onUserClick: (
 }
 
 @Composable
-private fun NotLoggedInCard(
-    onNavigateToBrowserLogin: () -> Unit,
-    apiKeyInput: String,
-    apiKeyVisible: Boolean,
-    onApiKeyChanged: (String) -> Unit,
-    onApiKeyVisibilityToggle: () -> Unit,
-    onApiKeySave: () -> Unit
-) {
+private fun NotLoggedInCard(onNavigateToBrowserLogin: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(20.dp),
@@ -747,24 +656,6 @@ private fun NotLoggedInCard(
             Text("Sign in to view and edit your profile", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = onNavigateToBrowserLogin, modifier = Modifier.fillMaxWidth()) {
                 Text("Sign in with browser")
-            }
-            HorizontalDivider()
-            Text("Or enter your API key directly", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(
-                value = apiKeyInput,
-                onValueChange = onApiKeyChanged,
-                label = { Text("API key") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    IconButton(onClick = onApiKeyVisibilityToggle) {
-                        AppIcon(if (apiKeyVisible) AppIcons.HideContent else AppIcons.ShowContent)
-                    }
-                }
-            )
-            Button(onClick = onApiKeySave, modifier = Modifier.fillMaxWidth(), enabled = apiKeyInput.isNotBlank()) {
-                Text("Apply key")
             }
         }
     }

@@ -33,7 +33,7 @@ class OAuthClient(engine: HttpClientEngine? = null) {
         val issuer = normalizedIssuer(apiBaseUrl)
         val response = client.get("$issuer/.well-known/oauth-authorization-server")
         if (response.status.value !in 200..299) {
-            throw OAuthFailure(message = "Browser sign-in is unavailable on this server. You can use an API key instead.")
+            throw OAuthFailure(message = "Browser sign-in is unavailable on this server.")
         }
         return response.body<OAuthMetadata>().also { it.validate(issuer) }
     }

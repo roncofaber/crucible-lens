@@ -15,7 +15,7 @@ suspend fun getWidget(widgetId: String): ApiResult<Widget> = safeCall {
 }
 ```
 
-Use the service's `authHeaders()` for API-key authorization and privilege mode. For browser sessions, `ApiClient` supplies the current Bearer access token through `OAuthSessionManager`; do not capture or persist access tokens in a service or ViewModel. Keep OAuth token/revocation traffic and signed upload traffic on their separate clients. Handle both `ApiResult.Success` and `ApiResult.Error` at call sites.
+Use the service's `authHeaders()` for the privilege mode header. `ApiClient` supplies the current Bearer access token through `OAuthSessionManager`; do not capture or persist access tokens in a service or ViewModel. Keep OAuth token/revocation traffic and signed upload traffic on their separate clients. Handle both `ApiResult.Success` and `ApiResult.Error` at call sites.
 
 Choose pagination from the endpoint response:
 

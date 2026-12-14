@@ -6,7 +6,7 @@ The current implementation targets the Crucible API 4 contract (`/api/v4`, check
 
 - Server-ordered resource collections, lazy facet groups, creation/modification filters, contextual sibling sequences with cursor continuation, offline project snapshots, and permission-driven management actions.
 - Signed multipart dataset uploads with bounded parallel transfers, checksums, idempotent initiation, and in-memory retry checkpoints. A retry queries completed parts before transferring the remainder; checkpoints do not survive process death.
-- Browser OAuth authorization-code login with PKCE, an Android Auth Tab, secure token storage, serialized refresh rotation, step-up sign-in for recent-authentication routes, revocation on logout, and API-key fallback.
+- Browser OAuth authorization-code login with PKCE, an Android Auth Tab, secure token storage, serialized refresh rotation, step-up sign-in for recent-authentication routes, and revocation on logout; API keys are not accepted.
 - Account preferences and recent-resource history synchronization, including optimistic concurrency, server recording controls, and guards against stale account writes.
 - Accessible lineage and association graphs with depth selection, cycle-safe grouping, and truncation feedback.
 - Deletion-request status and impact previews, request creation for samples/datasets, and capability-gated review from resource, project, and account screens.
