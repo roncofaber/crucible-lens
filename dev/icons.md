@@ -178,7 +178,7 @@ redrawing it.
 
 | Save as | AppIcons name | Used by |
 |---------|---------------|---------|
-| `ic_orcid.xml` | `Orcid` | ORCID sign-in, profile links |
+| `ic_orcid.xml` | `Orcid` | Linked ORCID profile links |
 | `ic_discord.xml` | `Discord` | About screen |
 | `ic_python.xml` | `Python` | About screen (nano-crucible client link) |
 

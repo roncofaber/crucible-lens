@@ -27,6 +27,7 @@ import androidx.navigation.NavType
 import kotlinx.coroutines.launch
 import crucible.lens.data.preferences.HistoryItem
 import crucible.lens.data.preferences.AppPreferences
+import org.koin.core.parameter.parametersOf
 import crucible.lens.data.preferences.migrateOfficialApiBaseUrl
 import crucible.lens.data.preferences.migratePinnedProjectReferences
 import crucible.lens.data.preferences.migrateSyncedProjectReferences
@@ -38,7 +39,9 @@ import crucible.lens.ui.scanner.ScannerScreen
 import crucible.lens.ui.search.SearchScreen
 import crucible.lens.ui.settings.SettingsScreen
 import crucible.lens.ui.settings.ApiSettingsScreen
-import crucible.lens.ui.settings.OrcidLoginScreen
+import crucible.lens.ui.settings.BrowserLoginScreen
+import crucible.lens.data.auth.OAuthSessionManager
+import crucible.lens.data.auth.OAuthCallbackHandler
 import crucible.lens.ui.settings.AppearanceSettingsScreen
 import crucible.lens.ui.settings.CacheSettingsScreen
 import crucible.lens.ui.settings.SearchSettingsScreen
@@ -130,13 +133,16 @@ fun NavGraph(
     val apiClient = koinInject<ApiClient>()
     val repository = koinInject<CrucibleRepository>()
     val dataSyncManager = koinInject<DataSyncManager>()
+    val sessions = koinInject<OAuthSessionManager>()
 
     // ── Preference state ──────────────────────────────────────────────────────
-    val apiKey by prefs.apiKey.collectAsStateWithLifecycle()
+    val storedApiKey by prefs.apiKey.collectAsStateWithLifecycle()
+    val oauthSession by prefs.oauthSession.collectAsStateWithLifecycle()
     val activeAccountId by prefs.activeAccountId.collectAsStateWithLifecycle()
     val storedApiBaseUrl by prefs.apiBaseUrl.collectAsStateWithLifecycle()
     val apiBaseUrl = migrateOfficialApiBaseUrl(storedApiBaseUrl)
-    val isApiV3MigrationPending = apiBaseUrl != storedApiBaseUrl
+    val apiKey = oauthSession?.takeIf { it.apiBaseUrl == apiBaseUrl.trimEnd('/') }?.sessionId ?: storedApiKey
+    val isApiUrlMigrationPending = apiBaseUrl != storedApiBaseUrl
     val graphExplorerUrl by prefs.graphExplorerUrl.collectAsStateWithLifecycle()
     val themeMode by prefs.themeMode.collectAsStateWithLifecycle()
     val accentColor by prefs.accentColor.collectAsStateWithLifecycle()
@@ -148,6 +154,7 @@ fun NavGraph(
     val lastVisitedResourceName by prefs.lastVisitedResourceName.collectAsStateWithLifecycle()
     val floatingScanButton by prefs.floatingScanButton.collectAsStateWithLifecycle()
     val pinnedProjects by prefs.pinnedProjects.collectAsStateWithLifecycle()
+    val archivedProjects by prefs.archivedProjects.collectAsStateWithLifecycle()
     val liveProjects by repository.observeLiveProjects().collectAsStateWithLifecycle(
         initialValue = repository.getCachedLiveProjects()
     )
@@ -162,29 +169,55 @@ fun NavGraph(
     val userOrcid = userProfile?.uniqueId
 
     SideEffect {
-        apiClient.setApiKey(apiKey.orEmpty())
+        apiClient.setApiKey(storedApiKey.orEmpty())
         apiClient.setBaseUrl(apiBaseUrl)
         repository.activateCacheScope(activeAccountId)
         dataSyncManager.activateCacheScope(activeAccountId)
     }
 
+    LaunchedEffect(sessions) {
+        OAuthCallbackHandler.callback.collect { value ->
+            if (value != null) {
+                OAuthCallbackHandler.consume()?.let { sessions.completeLogin(it) }
+                val error = sessions.loginState.value as? crucible.lens.data.auth.BrowserLoginState.Error
+                if (error != null) showToast(platformCtx, error.message)
+            }
+        }
+    }
+
+    LaunchedEffect(oauthSession?.apiBaseUrl) {
+        val sessionUrl = oauthSession?.apiBaseUrl ?: return@LaunchedEffect
+        if (sessionUrl + "/" in AppPreferences.RETIRED_API_BASE_URLS) {
+            sessions.signOut(revokeAt = migrateOfficialApiBaseUrl(sessionUrl))
+        }
+    }
+
     LaunchedEffect(storedApiBaseUrl) {
-        if (isApiV3MigrationPending) {
+        if (isApiUrlMigrationPending) {
             repository.invalidateAll()
             PersistentProjectCache.clear(platformCtx)
             prefs.saveApiBaseUrl(apiBaseUrl)
         }
     }
 
-    LaunchedEffect(activeAccountId, liveProjects, pinnedProjects, syncedProjects) {
+    LaunchedEffect(activeAccountId, liveProjects, pinnedProjects, archivedProjects, syncedProjects) {
         val accountId = activeAccountId ?: return@LaunchedEffect
         val projects = liveProjects ?: return@LaunchedEffect
         val migratedPins = migratePinnedProjectReferences(pinnedProjects, projects)
         if (migratedPins != pinnedProjects) prefs.setPinnedProjects(migratedPins)
+        val migratedArchives = migratePinnedProjectReferences(archivedProjects, projects)
+        if (migratedArchives != archivedProjects) prefs.setArchivedProjects(migratedArchives)
         if (syncedProjectReferencesNeedMigration(syncedProjects, projects)) {
             val migratedSync = migrateSyncedProjectReferences(syncedProjects, projects)
             dataSyncManager.retainProjects(platformCtx, accountId, migratedSync)
             prefs.setSyncedProjects(migratedSync)
+        }
+    }
+
+    LaunchedEffect(apiKey, activeAccountId, isApiUrlMigrationPending) {
+        if (!isApiUrlMigrationPending && !apiKey.isNullOrBlank() && activeAccountId != null) {
+            repository.syncAccountPreferences(prefs)
+            repository.syncRecentResources(prefs)
         }
     }
 
@@ -204,8 +237,8 @@ fun NavGraph(
         }
     }
 
-    LaunchedEffect(apiKey, apiBaseUrl, activeAccountId, isApiV3MigrationPending, hasLegacySyncedProjects) {
-        if (isApiV3MigrationPending || hasLegacySyncedProjects) {
+    LaunchedEffect(apiKey, apiBaseUrl, activeAccountId, isApiUrlMigrationPending, hasLegacySyncedProjects) {
+        if (isApiUrlMigrationPending || hasLegacySyncedProjects) {
             viewModel.stopBackgroundSync()
             return@LaunchedEffect
         }
@@ -259,7 +292,7 @@ fun NavGraph(
     }
 
     // Applies regardless of which screen is currently showing (deep links included) and
-    // regardless of sign-in path (ORCID webview or a pasted API key) - both funnel into this
+    // regardless of sign-in path (browser or a pasted API key) - both funnel into this
     // same userProfile flow. Re-fires only when apiKey/userProfile actually change, so "Skip for
     // now" (which sets the flag before popping back) doesn't get immediately re-triggered by
     // recomposition; it's only re-evaluated on the next real profile change, e.g. next launch.
@@ -275,6 +308,7 @@ fun NavGraph(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val deletionRequestSubmissionState by viewModel.deletionRequestSubmissionState.collectAsStateWithLifecycle()
+    val deletionRequestReviewState by viewModel.deletionRequestReviewState.collectAsStateWithLifecycle()
     val associatedFileActionStates by viewModel.associatedFileActionStates.collectAsStateWithLifecycle()
     val thumbnailMutationStates by viewModel.thumbnailMutationStates.collectAsStateWithLifecycle()
     val userUsername = userProfile?.username
@@ -358,6 +392,30 @@ fun NavGraph(
             }
         }
     }
+    val togglePinnedProject: (String) -> Unit = { id ->
+        scope.launch {
+            prefs.togglePinnedProject(id)
+            repository.syncPinnedProjectsToServer(prefs)
+        }
+    }
+    val toggleArchivedProject: (String) -> Unit = { id ->
+        scope.launch {
+            prefs.toggleArchivedProject(id)
+            repository.syncArchivedProjectsToServer(prefs)
+        }
+    }
+    val togglePinnedInstrument: (String) -> Unit = { id ->
+        scope.launch {
+            prefs.togglePinnedInstrument(id)
+            repository.syncLensInstrumentsToServer(prefs)
+        }
+    }
+    val toggleHiddenInstrument: (String) -> Unit = { id ->
+        scope.launch {
+            prefs.toggleHiddenInstrument(id)
+            repository.syncLensInstrumentsToServer(prefs)
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val density = LocalDensity.current
@@ -430,8 +488,8 @@ fun NavGraph(
             HomeScreen(
                 graphExplorerUrl = graphExplorerUrl,
                 isDarkTheme = darkTheme,
-                lastVisitedResource = lastVisitedResource,
-                lastVisitedResourceName = lastVisitedResourceName,
+                lastVisitedResource = resourceHistory.firstOrNull()?.uuid ?: lastVisitedResource,
+                lastVisitedResourceName = resourceHistory.firstOrNull()?.name ?: lastVisitedResourceName,
                 apiKey = apiKey,
                 accountId = activeAccountId,
                 onScanClick = {
@@ -448,7 +506,12 @@ fun NavGraph(
                     if (apiKey.isNullOrBlank()) {
                         navController.navigate(Screen.SettingsAccount.route)
                     } else {
-                        navController.navigate(Screen.Detail.createRoute(uuid))
+                        val historyItem = resourceHistory.firstOrNull { it.uuid == uuid }
+                        when (historyItem?.resourceType) {
+                            "project" -> navigateToProject(uuid)
+                            "instrument" -> navigateToInstrument(uuid)
+                            else -> navController.navigate(Screen.Detail.createRoute(uuid))
+                        }
                     }
                 },
                 onBrowseProjects = {
@@ -477,15 +540,13 @@ fun NavGraph(
                 onSearch = {
                     navController.navigate(Screen.Search.route)
                 },
-                pinnedProjects = pinnedProjects,
+                pinnedProjects = pinnedProjects - archivedProjects,
                 syncedProjects = syncedProjects,
                 onProjectClick = navigateToProject,
-                onTogglePinnedProject = { id ->
-                    scope.launch { prefs.togglePinnedProject(id) }
-                },
+                onTogglePinnedProject = togglePinnedProject,
                 pinnedInstruments = pinnedInstruments,
                 onInstrumentClick = navigateToInstrument,
-                onTogglePinnedInstrument = { id -> scope.launch { prefs.togglePinnedInstrument(id) } },
+                onTogglePinnedInstrument = togglePinnedInstrument,
                 onCreateSample = {
                     navController.navigate(Screen.CreateSample.createRoute())
                 },
@@ -536,7 +597,11 @@ fun NavGraph(
             ServiceAccountsScreen(
                 viewModel = serviceAccountsViewModel,
                 onBack = navigateBack,
-                onHome = navigateHome
+                onHome = navigateHome,
+                onSignInAgain = {
+                    serviceAccountsViewModel.clearSignInPrompt()
+                    navController.navigate(Screen.BrowserLogin.createRoute(stepUp = true))
+                }
             )
         }
 
@@ -544,26 +609,45 @@ fun NavGraph(
             ApiSettingsScreen(
                 currentApiBaseUrl = apiBaseUrl,
                 currentGraphExplorerUrl = graphExplorerUrl,
-                onApiBaseUrlSave = { url -> scope.launch { prefs.saveApiBaseUrl(url); apiClient.setBaseUrl(url); repository.invalidateAll(); PersistentProjectCache.clear(platformCtx) } },
+                onApiBaseUrlSave = { url -> scope.launch {
+                    try {
+                        if (url.trimEnd('/') != apiBaseUrl.trimEnd('/')) {
+                            val revoked = sessions.signOut()
+                            apiClient.setApiKey("")
+                            if (!revoked) showToast(platformCtx, "Signed out locally. The previous server could not end the session remotely.")
+                        }
+                        prefs.saveApiBaseUrl(url)
+                        apiClient.setBaseUrl(url)
+                        repository.invalidateAll()
+                        PersistentProjectCache.clear(platformCtx)
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        showToast(platformCtx, "Could not update the server or clear saved credentials. Please try again.")
+                    }
+                } },
                 onGraphExplorerUrlSave = { url -> scope.launch { prefs.saveGraphExplorerUrl(url) } },
                 onBack = navigateBack,
                 onHome = navigateHome
             )
         }
 
-        composable(Screen.OrcidLogin.route) {
-            OrcidLoginScreen(
-                loginUrl = "${apiBaseUrl}auth/apikey",
+        composable(
+            route = Screen.BrowserLogin.route,
+            arguments = listOf(navArgument("stepUp") { type = NavType.StringType; defaultValue = "false" })
+        ) { backStackEntry ->
+            val stepUp = backStackEntry.savedStateHandle.get<String>("stepUp")?.toBoolean() ?: false
+            BrowserLoginScreen(
+                viewModel = koinViewModel { parametersOf(stepUp) },
                 onBack = navigateBack,
-                onKeyFound = { key ->
-                    scope.launch {
-                        prefs.deactivateAccount()
-                        prefs.saveApiKey(key)
-                        apiClient.setApiKey(key)
+                onSignedIn = {
+                    if (stepUp) {
+                        showToast(platformCtx, "Signed in. Try again to continue.")
+                    } else {
+                        apiClient.setApiKey("")
                         repository.invalidateAll()
-                        PersistentProjectCache.clear(platformCtx)
+                        showToast(platformCtx, "Signed in")
                     }
-                    showToast(platformCtx, "API key saved")
                     navController.popBackStack()
                 }
             )
@@ -628,13 +712,20 @@ fun NavGraph(
                 viewModel = accountViewModel,
                 onBack = navigateBack,
                 onHome = navigateHome,
-                onNavigateToOrcidLogin = { navController.navigate(Screen.OrcidLogin.route) },
+                onNavigateToBrowserLogin = { navController.navigate(Screen.BrowserLogin.createRoute()) },
                 onAccountCredentialsChanging = {
                     repository.invalidateAll()
                     scope.launch { PersistentProjectCache.clear(platformCtx) }
                 },
                 onUserClick = { identifier ->
                     navController.navigate(Screen.UserProfile.createRoute(identifier))
+                },
+                onResourceClick = { type, id ->
+                    when (type) {
+                        "project" -> navigateToProject(id)
+                        "instrument" -> navigateToInstrument(id)
+                        else -> navController.navigate(Screen.Detail.createRoute(id))
+                    }
                 }
             )
         }
@@ -664,7 +755,8 @@ fun NavGraph(
             route = Screen.Detail.route,
             arguments = listOf(
                 navArgument("mfid") { type = NavType.StringType },
-                navArgument("groupBy") { type = NavType.StringType; nullable = true; defaultValue = null }
+                navArgument("groupBy") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("sequence") { type = NavType.StringType; nullable = true; defaultValue = null }
             )
             // Uses all default transitions - even sibling navigation
         ) { backStackEntry ->
@@ -741,9 +833,12 @@ fun NavGraph(
                         isRefreshing = state.isRefreshing,
                         graphExplorerUrl = graphExplorerUrl,
                         siblingGroupBy = siblingGroupBy,
+                        sequenceId = backStackEntry.savedStateHandle.get<String>("sequence"),
                         onSaveToHistory = { uuid, name, resourceType, projectId ->
-                            scope.launch { prefs.saveLastVisitedResource(uuid, name) }
-                            scope.launch { prefs.addToHistory(uuid, name, resourceType, projectId) }
+                            scope.launch {
+                                prefs.saveLastVisitedResource(uuid, name)
+                                repository.recordRecentResourceVisit(prefs, uuid, name, resourceType, projectId)
+                            }
                         },
                         onBack = {
                             navController.popBackStack()
@@ -762,6 +857,9 @@ fun NavGraph(
                         deletionRequestSubmissionState = deletionRequestSubmissionState,
                         onRequestDeletion = viewModel::submitDeletionRequest,
                         onClearDeletionRequestSubmission = viewModel::clearDeletionRequestSubmission,
+                        deletionRequestReviewState = deletionRequestReviewState,
+                        onReviewDeletionRequest = viewModel::reviewDeletionRequest,
+                        onClearDeletionRequestReview = viewModel::clearDeletionRequestReview,
                         associatedFileActionStates = associatedFileActionStates,
                         onResolveAssociatedFileAction = viewModel::resolveAssociatedFileAction,
                         onClearAssociatedFileAction = viewModel::clearAssociatedFileAction,
@@ -936,9 +1034,9 @@ fun NavGraph(
                 onHome = navigateHome,
                 onProjectClick = navigateToProject,
                 pinnedProjects = pinnedProjects,
-                onTogglePin = { id ->
-                    scope.launch { prefs.togglePinnedProject(id) }
-                },
+                onTogglePin = togglePinnedProject,
+                archivedProjects = archivedProjects,
+                onToggleArchive = toggleArchivedProject,
                 syncedProjects = syncedProjects,
                 onToggleSync = toggleProjectSync,
                 onManageSyncedProjects = { navController.navigate(Screen.SyncedProjects.createRoute(firstRun = false)) },
@@ -979,16 +1077,26 @@ fun NavGraph(
             )
             val projectSlug = routedProject?.projectId
             val projectMfid = routedProject?.uniqueId ?: projectReference
+            LaunchedEffect(routedProject?.uniqueId, routedProject?.title, routedProject?.projectId) {
+                val proj = routedProject ?: return@LaunchedEffect
+                repository.recordRecentResourceVisit(
+                    prefs = prefs,
+                    uuid = proj.uniqueId,
+                    name = proj.title ?: proj.projectId,
+                    resourceType = "project",
+                    projectId = proj.projectId
+                )
+            }
             ProjectDetailScreen(
                 projectReference = projectReference,
                 graphExplorerUrl = graphExplorerUrl,
                 onBack = navigateBack,
                 onHome = navigateHome,
-                onResourceClick = { mfid, groupBy ->
-                    navController.navigate(Screen.Detail.createRoute(mfid, groupBy))
+                onResourceClick = { mfid, sequence ->
+                    navController.navigate(Screen.Detail.createRoute(mfid, sequence = sequence))
                 },
                 isPinned = projectMfid in pinnedProjects,
-                onTogglePin = { scope.launch { prefs.togglePinnedProject(projectMfid) } },
+                onTogglePin = { togglePinnedProject(projectMfid) },
                 isSynced = projectMfid in syncedProjects,
                 onToggleSync = { toggleProjectSync(projectMfid) },
                 onCreateSample = {
@@ -1024,6 +1132,13 @@ fun NavGraph(
                 onHome = navigateHome,
                 onUserClick = { identifier ->
                     navController.navigate(Screen.UserProfile.createRoute(identifier))
+                },
+                onResourceClick = { type, id ->
+                    when (type) {
+                        "project" -> navigateToProject(id)
+                        "instrument" -> navigateToInstrument(id)
+                        else -> navController.navigate(Screen.Detail.createRoute(id))
+                    }
                 }
             )
         }
@@ -1041,9 +1156,9 @@ fun NavGraph(
                     ?: (userProfile?.isServiceAccount == false),
                 refreshKey = refreshKey,
                 pinnedInstruments = pinnedInstruments,
-                onTogglePin = { id -> scope.launch { prefs.togglePinnedInstrument(id) } },
+                onTogglePin = togglePinnedInstrument,
                 hiddenInstruments = hiddenInstruments,
-                onToggleHide = { id -> scope.launch { prefs.toggleHiddenInstrument(id) } }
+                onToggleHide = toggleHiddenInstrument
             )
         }
 
@@ -1084,14 +1199,27 @@ fun NavGraph(
                 LoadingContent(title = "Opening instrument")
                 return@composable
             }
+            val routedInstrument by repository.observeInstrument(instrumentId).collectAsStateWithLifecycle(
+                initialValue = repository.getCachedInstrument(instrumentId)
+            )
+            LaunchedEffect(routedInstrument?.uniqueId, routedInstrument?.instrumentName) {
+                val inst = routedInstrument ?: return@LaunchedEffect
+                repository.recordRecentResourceVisit(
+                    prefs = prefs,
+                    uuid = inst.uniqueId,
+                    name = inst.instrumentName ?: inst.instrumentId ?: inst.uniqueId,
+                    resourceType = "instrument",
+                    projectId = null
+                )
+            }
             InstrumentDetailScreen(
                 instrumentId = instrumentId,
                 isPinned = instrumentId in pinnedInstruments,
-                onTogglePin = { scope.launch { prefs.togglePinnedInstrument(instrumentId) } },
+                onTogglePin = { togglePinnedInstrument(instrumentId) },
                 onBack = navigateBack,
                 onHome = navigateHome,
-                onDatasetClick = { mfid ->
-                    navController.navigate(Screen.Detail.createRoute(mfid))
+                onDatasetClick = { mfid, sequence ->
+                    navController.navigate(Screen.Detail.createRoute(mfid, sequence = sequence))
                 },
                 onManageInstrument = {
                     navController.navigate(Screen.ManageInstrument.createRoute(instrumentId))
@@ -1208,15 +1336,52 @@ fun NavGraph(
         }
 
         composable(Screen.History.route) {
+            var isHistoryRefreshing by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                if (!apiKey.isNullOrBlank()) {
+                    repository.syncRecentResources(prefs)
+                }
+            }
             HistoryScreen(
                 history = resourceHistory,
+                isRefreshing = isHistoryRefreshing,
+                onRefresh = {
+                    scope.launch {
+                        isHistoryRefreshing = true
+                        try {
+                            repository.syncRecentResources(prefs)
+                        } finally {
+                            isHistoryRefreshing = false
+                        }
+                    }
+                },
                 onBack = navigateBack,
                 onHome = navigateHome,
                 onSearch = navigateSearch,
-                onItemClick = { uuid ->
-                    navController.navigate(Screen.Detail.createRoute(uuid))
+                onItemClick = { item ->
+                    when (item.resourceType) {
+                        "project" -> navigateToProject(item.uuid)
+                        "instrument" -> navigateToInstrument(item.uuid)
+                        else -> navController.navigate(Screen.Detail.createRoute(item.uuid))
+                    }
                 },
-                onClearHistory = { scope.launch { prefs.clearHistory() } },
+                onDeleteItem = { uuid ->
+                    scope.launch { repository.deleteRecentResourceItem(prefs, uuid) }
+                },
+                onRestoreItem = { item ->
+                    scope.launch {
+                        repository.recordRecentResourceVisit(
+                            prefs = prefs,
+                            uuid = item.uuid,
+                            name = item.name,
+                            resourceType = item.resourceType,
+                            projectId = item.projectId
+                        )
+                    }
+                },
+                onClearHistory = {
+                    scope.launch { repository.clearAllRecentResources(prefs) }
+                },
                 graphExplorerUrl = graphExplorerUrl
             )
         }
@@ -1236,6 +1401,9 @@ fun NavGraph(
                 onHome = navigateHome,
                 onResourceClick = { uuid ->
                     navController.navigate(Screen.Detail.createRoute(uuid))
+                },
+                onCollectionResourceClick = { uuid, sequence ->
+                    navController.navigate(Screen.Detail.createRoute(uuid, sequence = sequence))
                 },
                 onProjectClick = navigateToProject,
                 onUserClick = { identifier ->

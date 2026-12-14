@@ -9,16 +9,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crucible.lens.data.network.ConnectivityObserver
 
 @Composable
 fun OfflineBanner(modifier: Modifier = Modifier) {
-    val isOnline by ConnectivityObserver.isOnline.collectAsState()
+    val isOnline by ConnectivityObserver.isOnline.collectAsStateWithLifecycle()
 
     AnimatedVisibility(
         visible = !isOnline,
-        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        enter = expandVertically(animationSpec = SpatialDefaultSizeSpring, expandFrom = Alignment.Top) + fadeIn(EffectsDefaultSpring),
+        exit = shrinkVertically(animationSpec = SpatialDefaultSizeSpring, shrinkTowards = Alignment.Top) + fadeOut(EffectsDefaultSpring),
         modifier = modifier
     ) {
         Surface(

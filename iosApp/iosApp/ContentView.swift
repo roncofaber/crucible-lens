@@ -16,5 +16,10 @@ struct ContentView: View {
             .onOpenURL { url in
                 IosDeepLinkHandler.shared.handleUrl(url: url.absoluteString)
             }
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                if let url = activity.webpageURL {
+                    IosDeepLinkHandler.shared.handleUrl(url: url.absoluteString)
+                }
+            }
     }
 }

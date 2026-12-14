@@ -1,6 +1,12 @@
 package crucible.lens.di
 
 import crucible.lens.data.api.ApiClient
+import crucible.lens.data.auth.OAuthClient
+import crucible.lens.data.auth.OAuthSessionManager
+import crucible.lens.ui.settings.BrowserLoginViewModel
+import crucible.lens.ui.common.ResourceBrowserViewModel
+import crucible.lens.ui.common.FacetSuggestionsViewModel
+import crucible.lens.data.repository.ResourceSequences
 import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.data.sync.DataSyncManager
 import crucible.lens.ui.create.CreateDatasetViewModel
@@ -9,7 +15,9 @@ import crucible.lens.ui.create.CreateProjectViewModel
 import crucible.lens.ui.create.CreateSampleViewModel
 import crucible.lens.ui.create.EditResourceViewModel
 import crucible.lens.ui.access.ManageResourceAccessViewModel
+import crucible.lens.ui.detail.ResourceSequenceViewModel
 import crucible.lens.ui.detail.ResourceDetailViewModel
+import crucible.lens.ui.detail.LineageViewModel
 import crucible.lens.ui.detail.LinkResourceViewModel
 import crucible.lens.ui.home.HomeViewModel
 import crucible.lens.ui.instruments.InstrumentDetailViewModel
@@ -23,6 +31,7 @@ import crucible.lens.ui.settings.UserProfileViewModel
 import crucible.lens.ui.settings.ServiceAccountsViewModel
 import crucible.lens.ui.search.SearchViewModel
 import crucible.lens.ui.scanner.ScannerViewModel
+import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
@@ -33,14 +42,22 @@ import org.koin.dsl.module
  * and combined with this module in initKoin().
  */
 val appModule = module {
-    single { ApiClient() }
+    single { OAuthClient() }
+    single { OAuthSessionManager(get(), get()) }
+    single { ApiClient(get()) }
     single { CrucibleRepository(get()) }
     single { DataSyncManager(get()) }
+    single { ResourceSequences(get()) }
+    viewModelOf(::ResourceBrowserViewModel)
+    viewModelOf(::FacetSuggestionsViewModel)
 
+    viewModelOf(::ResourceSequenceViewModel)
     viewModelOf(::ResourceDetailViewModel)
+    viewModelOf(::LineageViewModel)
     viewModelOf(::LinkResourceViewModel)
     viewModelOf(::HomeViewModel)
     viewModelOf(::AccountViewModel)
+    viewModel { params -> BrowserLoginViewModel(get(), params.get()) }
     viewModelOf(::UserProfileViewModel)
     viewModelOf(::ServiceAccountsViewModel)
     viewModelOf(::SearchViewModel)

@@ -6,12 +6,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
 import crucible.lens.data.network.ConnectivityObserver
 import crucible.lens.data.preferences.AppPreferences
@@ -26,13 +26,17 @@ import org.koin.dsl.module
 import org.koin.mp.KoinPlatformTools
 
 class MainActivity : ComponentActivity() {
-    private lateinit var preferencesManager: PreferencesManager
+    private lateinit var preferencesManager: AppPreferences
     private var openScanner by mutableStateOf(false)
     private var deepLinkTarget by mutableStateOf<DeepLinkTarget?>(null)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.dataString?.let(crucible.lens.data.auth.OAuthCallbackHandler::handle) == true) {
+            intent.data = null
+            return
+        }
         if (intent.action == "crucible.lens.OPEN_SCANNER") {
             deepLinkTarget = null
             openScanner = true
@@ -45,30 +49,38 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+        crucible.lens.platform.SignInTab.register(this)
 
-        preferencesManager = PreferencesManager(this)
-        ConnectivityObserver.init(this)
+        ConnectivityObserver.init(applicationContext)
 
         if (KoinPlatformTools.defaultContext().getOrNull() == null) {
-            initKoin(platformModule = module { single<AppPreferences> { preferencesManager } })
+            val prefs = PreferencesManager(applicationContext)
+            initKoin(platformModule = module { single<AppPreferences> { prefs } })
         }
+        preferencesManager = KoinPlatformTools.defaultContext().get().get()
 
-        // Keep splash visible until DataStore has emitted its first snapshot —
+        // Keep splash visible until DataStore has emitted its first snapshot -
         // all StateFlows will have their real values by then, no flash possible.
         splashScreen.setKeepOnScreenCondition { !preferencesManager.isLoaded.value }
 
-        deepLinkTarget = intent?.dataString?.let(::parseDeepLink)
-        openScanner = intent?.action == "crucible.lens.OPEN_SCANNER"
+        if (savedInstanceState == null) {
+            val url = intent?.dataString
+            if (url == null || !crucible.lens.data.auth.OAuthCallbackHandler.handle(url)) {
+                deepLinkTarget = url?.let(::parseDeepLink)
+            } else {
+                intent.data = null
+            }
+            openScanner = intent?.action == "crucible.lens.OPEN_SCANNER"
+        }
 
         setContent {
             val navController = rememberNavController()
-            // StateFlows always have their current value — no initial value needed
-            val themeMode by preferencesManager.themeMode.collectAsState()
-            val accentColor by preferencesManager.accentColor.collectAsState()
-            val accentContrast by preferencesManager.accentContrast.collectAsState()
-            val useDynamicColor by preferencesManager.useDynamicColor.collectAsState()
-            val darkTheme = themeMode == PreferencesManager.THEME_MODE_DARK ||
-                (themeMode == PreferencesManager.THEME_MODE_SYSTEM && isSystemInDarkTheme())
+            val themeMode by preferencesManager.themeMode.collectAsStateWithLifecycle()
+            val accentColor by preferencesManager.accentColor.collectAsStateWithLifecycle()
+            val accentContrast by preferencesManager.accentContrast.collectAsStateWithLifecycle()
+            val useDynamicColor by preferencesManager.useDynamicColor.collectAsStateWithLifecycle()
+            val darkTheme = themeMode == AppPreferences.THEME_MODE_DARK ||
+                (themeMode == AppPreferences.THEME_MODE_SYSTEM && isSystemInDarkTheme())
 
             // Targeting SDK 35+ means the OS enforces edge-to-edge unconditionally - content
             // already draws behind the status/navigation bars regardless of any opt-in here. What

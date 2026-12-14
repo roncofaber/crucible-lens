@@ -12,26 +12,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 
 // Screen-level navigation transitions use tween (M3 spec: easing curves for screen-to-screen
-// transitions, springs for component-level). Enter is longer than exit — gives the incoming
+// transitions, springs for component-level). Enter is longer than exit - gives the incoming
 // screen time to settle while the outgoing screen exits quickly.
 const val NavEnterDuration = 300
 const val NavExitDuration = 200
 
-// Spatial spring specs — for movement, rotation, size (M3 standard scheme: no bounce)
+// Spatial spring specs - for movement, rotation, size (M3 standard scheme: no bounce)
 val SpatialDefaultSpring: FiniteAnimationSpec<Float> = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium)
 val SpatialFastSpring: FiniteAnimationSpec<Float> = spring(Spring.DampingRatioNoBouncy, 600f)
 val SpatialDefaultSizeSpring: FiniteAnimationSpec<IntSize> = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium)
 val SpatialFastSizeSpring: FiniteAnimationSpec<IntSize> = spring(Spring.DampingRatioNoBouncy, 600f)
+val SpatialDefaultOffsetSpring: FiniteAnimationSpec<IntOffset> = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium)
 
-// Effects spring specs — for opacity and color (no overshoot)
+// Effects spring specs - for opacity and color (no overshoot)
 val EffectsDefaultSpring: FiniteAnimationSpec<Float> = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium)
 val EffectsFastSpring: FiniteAnimationSpec<Float> = spring(Spring.DampingRatioNoBouncy, 600f)
 val EffectsSlowSpring: FiniteAnimationSpec<Float> = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)
 
-// Backward-compat aliases used across the app — now spring-based
+// Backward-compat aliases used across the app - now spring-based
 val StandardAnim: FiniteAnimationSpec<Float> = SpatialDefaultSpring
 val FastAnim: FiniteAnimationSpec<Float> = SpatialFastSpring
 val StandardSizeAnim: FiniteAnimationSpec<IntSize> = SpatialDefaultSizeSpring

@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 
 class IosAppPreferences(
@@ -18,6 +20,7 @@ class IosAppPreferences(
     private val settings = NSUserDefaultsSettings.Factory().create("crucible_lens_prefs")
     private val iosProfileJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
     private var currentAccountData = AccountPreferencesData()
+    private val accountDataMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val credentialManager = SecureCredentialManager(secureCredentialStore)
 
@@ -26,6 +29,8 @@ class IosAppPreferences(
 
     private val _apiKey = MutableStateFlow<String?>(null)
     override val apiKey: StateFlow<String?> = _apiKey.asStateFlow()
+    private val _oauthSession = MutableStateFlow<crucible.lens.data.auth.OAuthSession?>(null)
+    override val oauthSession = _oauthSession.asStateFlow()
 
     private val _activeAccountId = MutableStateFlow<String?>(null)
     override val activeAccountId: StateFlow<String?> = _activeAccountId.asStateFlow()
@@ -50,10 +55,12 @@ class IosAppPreferences(
         }
         scope.launch {
             try {
-                _apiKey.value = credentialManager.loadAndMigrate(
+                val stored = decodeCredentials(credentialManager.loadAndMigrate(
                     legacyCredential = { settings.getStringOrNull("api_key") },
                     removeLegacyCredential = { settings.remove("api_key") }
-                )
+                ))
+                _oauthSession.value = stored.oauthSession
+                _apiKey.value = stored.apiKey
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -90,11 +97,14 @@ class IosAppPreferences(
     private val _lastVisitedResourceName = MutableStateFlow(currentAccountData.lastVisitedResourceName)
     override val lastVisitedResourceName: StateFlow<String?> = _lastVisitedResourceName.asStateFlow()
 
-    private val _floatingScanButton = MutableStateFlow(settings.getBoolean("floating_scan_button", true))
+    private val _floatingScanButton = MutableStateFlow(settings.getBoolean("floating_scan_button", false))
     override val floatingScanButton: StateFlow<Boolean> = _floatingScanButton.asStateFlow()
 
     private val _pinnedProjects = MutableStateFlow(currentAccountData.pinnedProjects)
     override val pinnedProjects: StateFlow<Set<String>> = _pinnedProjects.asStateFlow()
+
+    private val _archivedProjects = MutableStateFlow(currentAccountData.archivedProjects)
+    override val archivedProjects: StateFlow<Set<String>> = _archivedProjects.asStateFlow()
 
     private val _syncedProjects = MutableStateFlow(currentAccountData.syncedProjects)
     override val syncedProjects: StateFlow<Set<String>> = _syncedProjects.asStateFlow()
@@ -116,6 +126,12 @@ class IosAppPreferences(
 
     private val _resourceHistory = MutableStateFlow(currentAccountData.resourceHistory)
     override val resourceHistory: StateFlow<List<HistoryItem>> = _resourceHistory.asStateFlow()
+
+    private val _recordRecentResources = MutableStateFlow(currentAccountData.recordRecentResources)
+    override val recordRecentResources: StateFlow<Boolean> = _recordRecentResources.asStateFlow()
+
+    private val _preferencesEtag = MutableStateFlow(currentAccountData.preferencesEtag)
+    override val preferencesEtag: StateFlow<String?> = _preferencesEtag.asStateFlow()
 
     private val _sampleGroupBy = MutableStateFlow(settings.getString("sample_group_by", "TYPE"))
     override val sampleGroupBy: StateFlow<String> = _sampleGroupBy.asStateFlow()
@@ -140,34 +156,46 @@ class IosAppPreferences(
     override suspend fun saveApiKey(key: String) {
         credentialManager.save(key)
         settings.remove("api_key")
-        _apiKey.value = key
+        _oauthSession.value = null
+        _apiKey.value = key.takeIf { it.isNotBlank() }
+    }
+
+    override suspend fun saveOAuthSession(session: crucible.lens.data.auth.OAuthSession) {
+        credentialManager.save(encodeCredentials(session))
+        settings.remove("api_key")
+        _apiKey.value = null
+        _oauthSession.value = session
     }
 
     override suspend fun activateAccount(accountId: String) {
-        val key = accountPreferencesStorageKey(accountId)
-        currentAccountData = if (settings.hasKey(key)) {
-            decodeAccountPreferences(settings.getStringOrNull(key))
-        } else {
-            val legacyProfile = settings.getStringOrNull("user_profile")?.let { value ->
-                runCatching { iosProfileJson.decodeFromString<User>(value) }.getOrNull()
+        accountDataMutex.withLock {
+            val key = accountPreferencesStorageKey(accountId)
+            currentAccountData = if (settings.hasKey(key)) {
+                decodeAccountPreferences(settings.getStringOrNull(key))
+            } else {
+                val legacyProfile = settings.getStringOrNull("user_profile")?.let { value ->
+                    runCatching { iosProfileJson.decodeFromString<User>(value) }.getOrNull()
+                }
+                val legacyOwner = legacyProfile?.let(::accountIdFor) ?: settings.getStringOrNull("user_orcid")
+                if (legacyOwner == accountId) legacyAccountData(legacyProfile)
+                else AccountPreferencesData()
             }
-            val legacyOwner = legacyProfile?.let(::accountIdFor) ?: settings.getStringOrNull("user_orcid")
-            if (legacyOwner == accountId) legacyAccountData(legacyProfile)
-            else AccountPreferencesData()
+            settings.putString(key, encodeAccountPreferences(currentAccountData))
+            settings.putString("active_account_id", accountId)
+            removeLegacyAccountData()
+            _activeAccountId.value = accountId
+            publishAccountData()
         }
-        settings.putString(key, encodeAccountPreferences(currentAccountData))
-        settings.putString("active_account_id", accountId)
-        removeLegacyAccountData()
-        _activeAccountId.value = accountId
-        publishAccountData()
     }
 
     override suspend fun deactivateAccount() {
-        settings.remove("active_account_id")
-        removeLegacyAccountData()
-        _activeAccountId.value = null
-        currentAccountData = AccountPreferencesData()
-        publishAccountData()
+        accountDataMutex.withLock {
+            settings.remove("active_account_id")
+            removeLegacyAccountData()
+            _activeAccountId.value = null
+            currentAccountData = AccountPreferencesData()
+            publishAccountData()
+        }
     }
 
     override suspend fun saveApiBaseUrl(url: String) {
@@ -206,6 +234,7 @@ class IosAppPreferences(
         credentialManager.clear()
         settings.remove("api_key")
         _apiKey.value = null
+        _oauthSession.value = null
     }
 
     override suspend fun togglePinnedProject(id: String) {
@@ -221,6 +250,17 @@ class IosAppPreferences(
 
     override suspend fun setPinnedProjects(ids: Set<String>) {
         updateAccountData { it.copy(pinnedProjects = ids) }
+    }
+
+    override suspend fun toggleArchivedProject(id: String) {
+        updateAccountData { data ->
+            val updated = data.archivedProjects.toMutableSet().apply { if (id in this) remove(id) else add(id) }
+            data.copy(archivedProjects = updated)
+        }
+    }
+
+    override suspend fun setArchivedProjects(ids: Set<String>) {
+        updateAccountData { it.copy(archivedProjects = ids) }
     }
 
     override suspend fun toggleSyncedProject(id: String) {
@@ -245,11 +285,19 @@ class IosAppPreferences(
         }
     }
 
+    override suspend fun setHiddenInstruments(ids: Set<String>) {
+        updateAccountData { it.copy(hiddenInstruments = ids) }
+    }
+
     override suspend fun togglePinnedInstrument(id: String) {
         updateAccountData { data ->
             val updated = data.pinnedInstruments.toMutableSet().apply { if (id in this) remove(id) else add(id) }
             data.copy(pinnedInstruments = updated)
         }
+    }
+
+    override suspend fun setPinnedInstruments(ids: Set<String>) {
+        updateAccountData { it.copy(pinnedInstruments = ids) }
     }
 
     override suspend fun saveUserOrcid(orcid: String?) {
@@ -264,16 +312,44 @@ class IosAppPreferences(
         updateAccountData { it.copy(userProfile = null) }
     }
 
+    override suspend fun saveRecordRecentResources(enabled: Boolean) {
+        updateAccountData { it.copy(recordRecentResources = enabled) }
+    }
+
+    override suspend fun savePreferencesEtag(etag: String?) {
+        updateAccountData { it.copy(preferencesEtag = etag) }
+    }
+
     override suspend fun addToHistory(uuid: String, name: String, resourceType: String?, projectId: String?) {
         updateAccountData { data ->
             val updated = (listOf(HistoryItem(uuid, name, Clock.System.now().toEpochMilliseconds(), resourceType, projectId)) +
-                data.resourceHistory.filter { it.uuid != uuid }).take(20)
-            data.copy(resourceHistory = updated)
+                data.resourceHistory.filter { it.uuid != uuid }).take(AppPreferences.MAX_HISTORY_ITEMS)
+            data.withUpdatedHistory(updated)
         }
     }
 
+    override suspend fun removeFromHistory(uuid: String) {
+        updateAccountData { data ->
+            data.withUpdatedHistory(data.resourceHistory.filter { it.uuid != uuid })
+        }
+    }
+
+    override suspend fun mergeHistory(items: List<HistoryItem>) {
+        mergeHistoryIfCurrent(items) { true }
+    }
+
+    override suspend fun mergeHistoryIfCurrent(items: List<HistoryItem>, isCurrent: () -> Boolean) {
+        updateAccountData { data ->
+            if (isCurrent()) data.withUpdatedHistory(mergeHistoryItems(data.resourceHistory, items)) else data
+        }
+    }
+
+    override suspend fun applySyncedPreferences(preferences: SyncedAccountPreferences, etag: String, isCurrent: () -> Boolean) {
+        updateAccountData { data -> if (isCurrent()) data.withSyncedPreferences(preferences, etag) else data }
+    }
+
     override suspend fun clearHistory() {
-        updateAccountData { it.copy(resourceHistory = emptyList()) }
+        updateAccountData { it.withUpdatedHistory(emptyList()) }
     }
 
     override suspend fun saveSampleGroupBy(value: String) {
@@ -302,17 +378,20 @@ class IosAppPreferences(
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private fun updateAccountData(update: (AccountPreferencesData) -> AccountPreferencesData) {
-        val accountId = _activeAccountId.value ?: return
-        currentAccountData = update(currentAccountData)
-        settings.putString(accountPreferencesStorageKey(accountId), encodeAccountPreferences(currentAccountData))
-        publishAccountData()
+    private suspend fun updateAccountData(update: (AccountPreferencesData) -> AccountPreferencesData) {
+        accountDataMutex.withLock {
+            val accountId = _activeAccountId.value ?: return@withLock
+            currentAccountData = update(currentAccountData)
+            settings.putString(accountPreferencesStorageKey(accountId), encodeAccountPreferences(currentAccountData))
+            publishAccountData()
+        }
     }
 
     private fun publishAccountData() {
         _lastVisitedResource.value = currentAccountData.lastVisitedResource
         _lastVisitedResourceName.value = currentAccountData.lastVisitedResourceName
         _pinnedProjects.value = currentAccountData.pinnedProjects
+        _archivedProjects.value = currentAccountData.archivedProjects
         _syncedProjects.value = currentAccountData.syncedProjects
         _syncSetupComplete.value = currentAccountData.syncSetupComplete
         _hiddenInstruments.value = currentAccountData.hiddenInstruments
@@ -320,6 +399,8 @@ class IosAppPreferences(
         _userOrcid.value = currentAccountData.userOrcid
         _userProfile.value = currentAccountData.userProfile
         _resourceHistory.value = currentAccountData.resourceHistory
+        _recordRecentResources.value = currentAccountData.recordRecentResources
+        _preferencesEtag.value = currentAccountData.preferencesEtag
     }
 
     private fun legacyAccountData(profile: User?): AccountPreferencesData = AccountPreferencesData(

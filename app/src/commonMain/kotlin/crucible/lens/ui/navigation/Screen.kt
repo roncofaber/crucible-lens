@@ -29,9 +29,9 @@ sealed class Screen(val route: String) {
     object ManageInstrument : Screen("instrument/{instrumentId}/manage") {
         fun createRoute(id: String) = "instrument/${encodeRouteSegment(id)}/manage"
     }
-    object Detail : Screen("detail/{mfid}?groupBy={groupBy}") {
-        fun createRoute(mfid: String, groupBy: String? = null) =
-            "detail/${encodeRouteSegment(mfid)}?groupBy=${groupBy ?: ""}"
+    object Detail : Screen("detail/{mfid}?groupBy={groupBy}&sequence={sequence}") {
+        fun createRoute(mfid: String, groupBy: String? = null, sequence: String? = null) =
+            "detail/${encodeRouteSegment(mfid)}?groupBy=${groupBy?.let(::encodeRouteSegment) ?: ""}&sequence=${sequence?.let(::encodeRouteSegment) ?: ""}"
     }
     object EditResource : Screen("edit-resource/{mfid}") {
         fun createRoute(mfid: String) = "edit-resource/${encodeRouteSegment(mfid)}"
@@ -41,7 +41,9 @@ sealed class Screen(val route: String) {
     }
     object History : Screen("history")
     object Search : Screen("search")
-    object OrcidLogin : Screen("orcid-login")
+    object BrowserLogin : Screen("browser-login?stepUp={stepUp}") {
+        fun createRoute(stepUp: Boolean = false) = "browser-login?stepUp=$stepUp"
+    }
     object CreateSample : Screen("create-sample?projectId={projectId}") {
         fun createRoute(projectId: String? = null) =
             if (projectId != null) "create-sample?projectId=${encodeRouteSegment(projectId)}" else "create-sample?projectId="
@@ -59,7 +61,7 @@ sealed class Screen(val route: String) {
     object MetadataEditor : Screen("metadata-editor")
     object AddFiles : Screen("add-files?datasetId={datasetId}") {
         fun createRoute(datasetId: String? = null) =
-            if (datasetId != null) "add-files?datasetId=$datasetId" else "add-files?datasetId="
+            if (datasetId != null) "add-files?datasetId=${encodeRouteSegment(datasetId)}" else "add-files?datasetId="
     }
     object UserProfile : Screen("user/{identifier}") {
         fun createRoute(identifier: String) = "user/${encodeRouteSegment(identifier)}"

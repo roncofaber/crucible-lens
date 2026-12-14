@@ -6,6 +6,7 @@ import crucible.lens.data.cache.ProjectCacheOwner
 import crucible.lens.data.cache.ProjectContentDelta
 import crucible.lens.data.model.Dataset
 import crucible.lens.data.model.Project
+import crucible.lens.data.model.ProjectReference
 import crucible.lens.data.model.Sample
 import crucible.lens.data.repository.CrucibleRepository
 import io.ktor.client.engine.mock.MockEngine
@@ -82,7 +83,7 @@ class DataSyncManagerNetworkTest {
                     projectMfid = target.projectMfid,
                     projectSlug = target.projectSlug,
                     synchronizedAt = previous.cachedAt + 1L,
-                    samples = listOf(Sample(uniqueId = "delta-sample", projectId = "project-a"))
+                    samples = listOf(Sample(uniqueId = "delta-sample", project = ProjectReference("mfid-" + "project-a", "project-a")))
                 )
             )
         }
@@ -166,8 +167,8 @@ class DataSyncManagerNetworkTest {
     ) = CachedProjectContent(
         projectMfid = target.projectMfid,
         projectSlug = projectSlug,
-        samples = listOf(Sample(uniqueId = sampleId, projectId = projectSlug)),
-        datasets = listOf(Dataset(uniqueId = datasetId, projectId = projectSlug)),
+        samples = listOf(Sample(uniqueId = sampleId, project = ProjectReference("mfid-" + projectSlug, projectSlug))),
+        datasets = listOf(Dataset(uniqueId = datasetId, project = ProjectReference("mfid-" + projectSlug, projectSlug))),
         cachedAt = 100L
     )
 }

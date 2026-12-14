@@ -38,4 +38,33 @@ class SingleFlightTest {
 
         assertEquals("recovered", flight.run("project") { "recovered" })
     }
+
+    @Test
+    fun cancelledLeaderDoesNotCancelFollowerAndAllowsRetry() = runTest {
+        val flight = SingleFlight<String, String>()
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val neverCompletes = kotlinx.coroutines.CompletableDeferred<String>()
+        var executions = 0
+
+        val leader = async {
+            flight.run("key") {
+                executions++
+                started.complete(Unit)
+                neverCompletes.await()
+            }
+        }
+        started.await()
+
+        val follower = async {
+            flight.run("key") {
+                executions++
+                "follower-recovered"
+            }
+        }
+        yield()
+        leader.cancel()
+
+        assertEquals("follower-recovered", follower.await())
+        assertEquals(2, executions)
+    }
 }

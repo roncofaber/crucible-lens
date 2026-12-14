@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crucible.lens.data.api.ApiResult
 import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.ui.common.ExpandChevron
@@ -50,18 +51,8 @@ internal fun fileIcon(name: String): AppIconToken {
     }
 }
 
-/** Visual state of one fixed-size action slot — never changes the slot's size, only its content. */
 private enum class FileActionVisual { Enabled, Disabled, Loading }
 
-/**
- * One trailing action (download or share), always occupying the same 48dp square regardless of
- * [visual] — the same footprint `IconButton` already reserves for its minimum touch target, so
- * this doesn't shrink the tap area, it just keeps that exact size even when showing a spinner or
- * a disabled icon instead of a clickable one. Two of these placed side by side is what keeps the
- * download/share icons in the same two screen columns for every row, in every state (idle,
- * loading, pending, errored) — nothing before or after this slot ever changes width, so pressing
- * one to trigger its spinner can't shift anything else in the row.
- */
 @Composable
 private fun FileActionSlot(icon: AppIconToken, visual: FileActionVisual, onClick: () -> Unit) {
     Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
@@ -85,28 +76,61 @@ internal fun AssociatedFilesCard(
     onExpandedChange: (Boolean) -> Unit = {}
 ) {
     var expanded by remember { mutableStateOf(initialExpanded) }
-    var state by remember { mutableStateOf<AssociatedFilesState>(AssociatedFilesState.Idle) }
+    val repository = koinInject<CrucibleRepository>()
+    val cachedFiles by repository.observeDatasetFiles(datasetUuid)
+        .collectAsStateWithLifecycle(initialValue = repository.getCachedDatasetFiles(datasetUuid))
+    var fetchError by remember(datasetUuid) { mutableStateOf<String?>(null) }
+    var isFetching by remember(datasetUuid) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val platformCtx = getPlatformContext()
-    val repository = koinInject<CrucibleRepository>()
 
-    fun fetch() {
+    fun fetch(forceRefresh: Boolean = false) {
         scope.launch {
-            state = AssociatedFilesState.Loading
-            val newState = when (val result = repository.fetchDatasetFiles(datasetUuid)) {
-                is ApiResult.Success -> if (result.data.isEmpty()) AssociatedFilesState.Empty
-                                        else AssociatedFilesState.Success(result.data)
-                is ApiResult.Error -> if (result.code == 404) AssociatedFilesState.Empty
-                                     else AssociatedFilesState.Err(result.message)
+            isFetching = true
+            fetchError = null
+            try {
+                when (val result = repository.fetchDatasetFiles(datasetUuid, forceRefresh = forceRefresh)) {
+                    is ApiResult.Success -> fetchError = null
+                    is ApiResult.Error -> if (result.code != 404) fetchError = result.message
+                }
+            } finally {
+                isFetching = false
             }
-            state = newState
         }
     }
 
-    LaunchedEffect(datasetUuid) { fetch() }
+    LaunchedEffect(datasetUuid) {
+        if (cachedFiles == null) {
+            fetch()
+        }
+    }
 
-    val filesState = state
-    if (filesState !is AssociatedFilesState.Success) return
+    val files = cachedFiles
+    if (files.isNullOrEmpty()) {
+        if (fetchError != null) {
+            Box(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AppIcon(AppIcons.ErrorOutline, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
+                        Text(
+                            "Could not load associated files",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { fetch(forceRefresh = true) }, enabled = !isFetching) {
+                            Text("Retry")
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Box(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
@@ -120,7 +144,7 @@ internal fun AssociatedFilesCard(
                     AppIcon(AppIcons.AttachFile, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "Files (${filesState.files.size})",
+                        "Files (${files.size})",
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f)
                     )
@@ -129,9 +153,9 @@ internal fun AssociatedFilesCard(
                 if (expanded) {
                     Spacer(Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        filesState.files.sortedBy { it.filename }.forEach { file ->
+                        files.sortedBy { it.filename }.forEach { file ->
                             val name = displayName(file.filename)
-                            val ingested = file.storagePath != null
+                            val ingested = file.storeId != null
                             val downloadKey = AssociatedFileActionKey(datasetUuid, file.mfid, AssociatedFileAction.DOWNLOAD)
                             val shareKey = AssociatedFileActionKey(datasetUuid, file.mfid, AssociatedFileAction.SHARE)
                             val downloadState = actionStates[downloadKey]

@@ -8,9 +8,7 @@ import crucible.lens.data.model.CrucibleResource
 import crucible.lens.data.model.Dataset
 import crucible.lens.data.model.ProjectScope
 import crucible.lens.data.model.Sample
-import crucible.lens.data.model.resolvedProjectId
 import crucible.lens.data.model.resolvedProjectReference
-import crucible.lens.data.util.isMfidReference
 import crucible.lens.data.util.ResourceLinkDirection
 import crucible.lens.data.util.ResourceLinkOperation
 import crucible.lens.data.util.SEARCH_DEBOUNCE_MS
@@ -47,7 +45,7 @@ internal sealed class LinkResolutionState {
 internal sealed class LinkSubmissionState {
     object Idle : LinkSubmissionState()
     object Submitting : LinkSubmissionState()
-    object Submitted : LinkSubmissionState()
+    data class Submitted(val targetUniqueId: String) : LinkSubmissionState()
     data class Error(val message: String) : LinkSubmissionState()
 }
 
@@ -69,15 +67,10 @@ internal fun CrucibleResource.linkProjectSearchContext(): LinkProjectSearchConte
         is Sample -> resolvedProjectReference
         is Dataset -> resolvedProjectReference
     }
-    val projectMfid = projectReference?.takeIf(::isMfidReference)
-    val projectId = if (projectMfid == null) when (this) {
-        is Sample -> resolvedProjectId
-        is Dataset -> resolvedProjectId
-    } else null
     return LinkProjectSearchContext(
-        projectId = projectId,
-        projectMfid = projectMfid,
-        projectScope = if (projectMfid != null || projectId != null) ProjectScope.Assigned else null
+        projectId = null,
+        projectMfid = projectReference,
+        projectScope = if (projectReference != null) ProjectScope.Assigned else null
     )
 }
 
@@ -165,7 +158,7 @@ internal class LinkResourceViewModel(
                 }
                 _state.value = _state.value.copy(
                     submission = when (result) {
-                        is ApiResult.Success -> LinkSubmissionState.Submitted
+                        is ApiResult.Success -> LinkSubmissionState.Submitted(target.uniqueId)
                         is ApiResult.Error -> LinkSubmissionState.Error(
                             when (result.code) {
                                 400 -> "This relationship is not valid"
@@ -254,7 +247,6 @@ internal class LinkResourceViewModel(
                 when (val result = apiClient.service.getResource(
                     uuid = query,
                     includeLinks = false,
-                    includeDatasets = false,
                     includeMetadata = false,
                     includeOwner = false
                 )) {

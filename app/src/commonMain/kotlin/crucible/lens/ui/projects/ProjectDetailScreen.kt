@@ -40,24 +40,26 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import crucible.lens.data.model.Dataset
+import crucible.lens.data.model.Sample
 import crucible.lens.data.preferences.AppPreferences
 import crucible.lens.data.sync.ProjectSyncTarget
 import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.data.util.SortState
-import crucible.lens.data.util.matchesSearch
+import crucible.lens.data.util.formatDateTime
 import crucible.lens.data.util.userDisplayName
 import crucible.lens.platform.copyToClipboard
 import crucible.lens.platform.buildCrucibleWebUrl
@@ -73,23 +75,31 @@ import crucible.lens.ui.common.CollapsingAppTopBar
 import crucible.lens.ui.common.ContentFastCrossfadeSpec
 import crucible.lens.ui.common.CopyIdMenuItem
 import crucible.lens.ui.common.ErrorCard
+import crucible.lens.ui.common.CollectionFilterSheet
+import crucible.lens.ui.common.SearchFiltersSaver
+import crucible.lens.ui.common.SortStateSaver
+import crucible.lens.ui.common.enumStateSaver
+import crucible.lens.ui.common.actions
 import crucible.lens.ui.common.IdText
 import crucible.lens.ui.common.GroupByOption
-import crucible.lens.ui.common.LoadState
 import crucible.lens.ui.common.NotificationDot
 import crucible.lens.ui.common.OpenInWebMenuItem
 import crucible.lens.ui.common.RefreshMenuItem
 import crucible.lens.ui.common.ResourceControlsBar
+import crucible.lens.ui.common.SearchFilters
 import crucible.lens.ui.common.ShareMenuItem
 import crucible.lens.ui.common.TabSwitchSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import crucible.lens.data.api.*
+import crucible.lens.ui.common.ResourceBrowser
+import crucible.lens.ui.common.toDatasetCollectionQuery
+import crucible.lens.ui.common.toSampleCollectionQuery
+import crucible.lens.ui.common.ResourceBrowserViewModel
+import crucible.lens.ui.common.FacetSuggestionsViewModel
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
-
-// ProjectContent is defined in ProjectDetailViewModel.kt; the resource lists, their group-by enums
-// and grouping logic live in ProjectResourceLists.kt.
 
 @OptIn(ExperimentalAnimationApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -98,7 +108,7 @@ fun ProjectDetailScreen(
     graphExplorerUrl: String,
     onBack: () -> Unit,
     onHome: () -> Unit,
-    onResourceClick: (uuid: String, groupBy: String) -> Unit,
+    onResourceClick: (uuid: String, sequence: String?) -> Unit,
     isPinned: Boolean = false,
     onTogglePin: () -> Unit = {},
     isSynced: Boolean = false,
@@ -124,9 +134,6 @@ fun ProjectDetailScreen(
         repository.fetchProject(projectReference)
     }
 
-    // Member list — fetched alongside the project so the collapsing header's member count is
-    // ready without a dedicated round trip; also the shared cache rememberOwnerNames reads from
-    // when grouping by owner, so opening this screen once warms that path too.
     val members by repository.observeProjectMembers(projectReference)
         .collectAsStateWithLifecycle(initialValue = repository.getCachedProjectMembers(projectReference))
     LaunchedEffect(projectReference) {
@@ -161,13 +168,11 @@ fun ProjectDetailScreen(
         else viewModel.clearJoinRequestStatus()
     }
 
-    // Pending-request dot on the overflow menu, for the project's lead only — same
-    // ORCID-based lead check ManageProjectViewModel uses (project.lead is member-only-populated,
-    // projectLeadOrcid always is). The count itself comes from CrucibleRepository's cache,
+    // Pending-request dot on the overflow menu, for the project's lead only - the same lead check
+    // ManageProjectViewModel uses. The count itself comes from CrucibleRepository's cache,
     // populated by DataSyncManager's background sync (see dev/architecture.md); no fetch is
     // triggered from here, this only renders whatever's already known.
-    val isCurrentUserLead = currentUserOrcid != null &&
-        (project?.projectLeadOrcid == currentUserOrcid || project?.lead?.uniqueId == currentUserOrcid)
+    val isCurrentUserLead = currentUserOrcid != null && project?.leadUniqueId == currentUserOrcid
     val pendingCountKey = projectSlug ?: projectReference
     val pendingRequestCount by repository.observePendingJoinRequestCount(pendingCountKey)
         .collectAsStateWithLifecycle(initialValue = repository.getCachedPendingJoinRequestCount(pendingCountKey))
@@ -177,28 +182,27 @@ fun ProjectDetailScreen(
     val projectWebUrl = buildCrucibleWebUrl(graphExplorerUrl, projectSlug ?: projectReference)
     val prefs = koinInject<AppPreferences>()
 
-    val loadState by viewModel.loadState.collectAsStateWithLifecycle()
-    val sharedLoadState by viewModel.sharedLoadState.collectAsStateWithLifecycle()
+    val sampleBrowser: ResourceBrowserViewModel = koinViewModel(key = "project-samples:$projectReference")
+    val datasetBrowser: ResourceBrowserViewModel = koinViewModel(key = "project-datasets:$projectReference")
+    val sampleState by sampleBrowser.state.collectAsStateWithLifecycle()
+    val datasetState by datasetBrowser.state.collectAsStateWithLifecycle()
+    val facets: FacetSuggestionsViewModel = koinViewModel(key = "project-facets:$projectReference")
     val pagerState = rememberPagerState(pageCount = { 2 })
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var sampleGroupBy by remember { mutableStateOf(SampleGroupBy.TYPE) }
-    var datasetGroupBy by remember { mutableStateOf(DatasetGroupBy.MEASUREMENT) }
-    var sortState by remember { mutableStateOf(SortState()) }
+    var activeFilters by rememberSaveable(stateSaver = SearchFiltersSaver) { mutableStateOf(SearchFilters()) }
+    var showFilterSheet by rememberSaveable { mutableStateOf(false) }
+    var sampleGroupBy by rememberSaveable(stateSaver = enumStateSaver<SampleGroupBy>()) { mutableStateOf(SampleGroupBy.TYPE) }
+    var datasetGroupBy by rememberSaveable(stateSaver = enumStateSaver<DatasetGroupBy>()) { mutableStateOf(DatasetGroupBy.MEASUREMENT) }
+    var sortState by rememberSaveable(stateSaver = SortStateSaver) { mutableStateOf(SortState(crucible.lens.data.util.SortField.DATE, ascending = false)) }
     val scope = rememberCoroutineScope()
 
-    // The underlying API call has no group_name filter — it always returns every project this
-    // user leads, not just this one — so this is as cheap as ProjectsListScreen's refresh, just
-    // scoped here to write/zero this project's cache entry.
     fun refreshProjectDetail() {
         syncTarget?.let { target ->
-            viewModel.load(target, ctx, accountId, isSynced, forceRefresh = true)
-            viewModel.loadShared(target.projectMfid, forceRefresh = true)
+            sampleBrowser.refresh()
+            datasetBrowser.refresh()
             val slug = target.projectSlug
             if (isConfidentlyNonMember) viewModel.loadJoinRequestStatus(slug, forceRefresh = true)
         }
-        // load() only force-refreshes samples/datasets. The collapsing header reads the project
-        // and its member list from two other caches, so without these a pull-to-refresh left the
-        // title, organization, lead and member count stale until their TTL lapsed.
         scope.launch {
             try { repository.fetchProject(projectReference, forceRefresh = true) }
             catch (e: CancellationException) { throw e }
@@ -218,41 +222,49 @@ fun ProjectDetailScreen(
         }
     }
 
+    var initialTabLoaded by rememberSaveable { mutableStateOf(false) }
+
     // Load persisted group-by choices and default tab on first composition. valueOf is guarded
     // because a stored name can outlive its enum entry across an app update, and an unguarded
     // valueOf would throw out of this effect rather than fall back.
     LaunchedEffect(Unit) {
-        sampleGroupBy = runCatching { SampleGroupBy.valueOf(prefs.sampleGroupBy.first()) }
-            .getOrDefault(SampleGroupBy.TYPE)
-        datasetGroupBy = runCatching { DatasetGroupBy.valueOf(prefs.datasetGroupBy.first()) }
-            .getOrDefault(DatasetGroupBy.MEASUREMENT)
-        val tab = prefs.defaultProjectTab.first()
-        if (tab == AppPreferences.PROJECT_TAB_DATASETS) {
-            pagerState.scrollToPage(1)
+        if (!initialTabLoaded) {
+            sampleGroupBy = runCatching { SampleGroupBy.valueOf(prefs.sampleGroupBy.first()) }
+                .getOrDefault(SampleGroupBy.TYPE).let { if (it == SampleGroupBy.DATE) SampleGroupBy.TYPE else it }
+            datasetGroupBy = runCatching { DatasetGroupBy.valueOf(prefs.datasetGroupBy.first()) }
+                .getOrDefault(DatasetGroupBy.MEASUREMENT).let { if (it == DatasetGroupBy.DATE) DatasetGroupBy.MEASUREMENT else it }
+            initialTabLoaded = true
+            val tab = prefs.defaultProjectTab.first()
+            if (tab == AppPreferences.PROJECT_TAB_DATASETS) {
+                pagerState.scrollToPage(1)
+            }
         }
     }
 
-    val activeLoadState = mergeProjectLoadStates(loadState, sharedLoadState)
-    val projectContent = (activeLoadState as? LoadState.Success)?.data
-    val samples = projectContent?.samples ?: emptyList()
-    val datasets = projectContent?.datasets ?: emptyList()
-    val filteredSamples = remember(activeLoadState, searchQuery) {
-        if (searchQuery.isBlank()) samples
-        else samples.filter { it.matchesSearch(searchQuery) }
+    val collectionScope = CollectionScope(projectMfid = project?.uniqueId ?: projectReference)
+    fun specs(filters: SearchFilters) = listOf(
+        CollectionSpec(ResourceKind.Sample, samples = filters.toSampleCollectionQuery(), scope = collectionScope).ordered(sortState),
+        CollectionSpec(ResourceKind.Dataset, datasets = filters.toDatasetCollectionQuery(), scope = collectionScope).ordered(sortState)
+    )
+    val queries = specs(activeFilters)
+    val sampleFacet = when (sampleGroupBy) {
+        SampleGroupBy.TYPE -> CollectionFacet.Type
+        SampleGroupBy.OWNER -> CollectionFacet.Owner
+        else -> null
     }
-    val filteredDatasets = remember(activeLoadState, searchQuery) {
-        if (searchQuery.isBlank()) datasets
-        else datasets.filter { it.matchesSearch(searchQuery) }
+    val datasetFacet = when (datasetGroupBy) {
+        DatasetGroupBy.MEASUREMENT -> CollectionFacet.Measurement
+        DatasetGroupBy.INSTRUMENT -> CollectionFacet.Instrument
+        DatasetGroupBy.FORMAT -> CollectionFacet.Format
+        DatasetGroupBy.SESSION -> CollectionFacet.Session
+        DatasetGroupBy.OWNER -> CollectionFacet.Owner
+        else -> null
     }
-
-    // Skipped for non-members: the list endpoints filter everything out for them anyway, and the
-    // content area is replaced by NonMemberContent. Guarded rather than unconditional so a warm
-    // member-list cache (the usual case, per the seed above) avoids the round trip entirely; on a
-    // cold cache isConfidentlyNonMember is false on the first frame, so members never wait.
-    LaunchedEffect(syncTarget, accountId, isSynced, isConfidentlyNonMember) {
-        if (!isConfidentlyNonMember && syncTarget != null) {
-            viewModel.load(syncTarget, ctx, accountId, isSynced)
-            viewModel.loadShared(syncTarget.projectMfid)
+    LaunchedEffect(queries, sampleFacet, datasetFacet, isConfidentlyNonMember, isSynced, accountId) {
+        if (!isConfidentlyNonMember) {
+            if (isSynced && accountId != null && syncTarget != null) viewModel.restoreOffline(syncTarget, ctx, accountId)
+            sampleBrowser.load(queries[0], sampleFacet)
+            datasetBrowser.load(queries[1], datasetFacet)
         }
     }
 
@@ -267,9 +279,10 @@ fun ProjectDetailScreen(
                 onBack = onBack,
                 onTitleClick = onManageProject,
                 expandedContent = {
-                    val lead = project?.lead
+                    val lead = project?.owner
                     val org = project?.organization?.takeIf { it.isNotBlank() }
                     val memberCount = members?.size
+                    val activityDate = project?.lastActivityAt?.let { formatDateTime(it).substringBefore(" · ") }
                     // Byline: lead + org on one line, matching GitHub's "by owner · org" pattern
                     // rather than each getting its own centered row. The lead is the only tappable
                     // part of this line, so it alone stays primary - org shares the block's plain
@@ -294,7 +307,7 @@ fun ProjectDetailScreen(
                             }
                         }
                     }
-                    if (memberCount != null || !isSynced) {
+                    if (memberCount != null || !isSynced || activityDate != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (memberCount != null) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -302,8 +315,14 @@ fun ProjectDetailScreen(
                                     Text(if (memberCount == 1) "1 member" else "$memberCount members", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                                 }
                             }
-                            if (!isSynced) {
+                            if (activityDate != null) {
                                 if (memberCount != null) {
+                                    Text("·", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                }
+                                Text("Active $activityDate", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
+                            if (!isSynced) {
+                                if (memberCount != null || activityDate != null) {
                                     Text("·", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -384,7 +403,7 @@ fun ProjectDetailScreen(
         }
     ) { padding ->
         PullToRefreshBox(
-            isRefreshing = activeLoadState.isRefreshingNow,
+            isRefreshing = sampleState.isRefreshing || datasetState.isRefreshing,
             onRefresh = { refreshProjectDetail() },
             modifier = Modifier
                 .fillMaxSize()
@@ -420,9 +439,9 @@ fun ProjectDetailScreen(
                         ResourceControlsBar(
                             searchQuery = searchQuery,
                             onSearchChange = { searchQuery = it },
-                            searchPlaceholder = "Search samples and datasets…",
+                            searchPlaceholder = "Find loaded resources…",
                             groupOptions = if (pagerState.currentPage == 0) {
-                                SampleGroupBy.entries.map { opt ->
+                                SampleGroupBy.entries.filter { it != SampleGroupBy.DATE }.map { opt ->
                                     GroupByOption(opt.label, opt == sampleGroupBy) {
                                         sampleGroupBy = opt
                                         scope.launch { prefs.saveSampleGroupBy(opt.name) }
@@ -430,7 +449,7 @@ fun ProjectDetailScreen(
                                     }
                                 }
                             } else {
-                                DatasetGroupBy.entries.map { opt ->
+                                DatasetGroupBy.entries.filter { it != DatasetGroupBy.DATE }.map { opt ->
                                     GroupByOption(opt.label, opt == datasetGroupBy) {
                                         datasetGroupBy = opt
                                         scope.launch { prefs.saveDatasetGroupBy(opt.name) }
@@ -439,20 +458,23 @@ fun ProjectDetailScreen(
                                 }
                             },
                             sortState = sortState,
+                            sortFields = listOf(crucible.lens.data.util.SortField.NAME, crucible.lens.data.util.SortField.DATE, crucible.lens.data.util.SortField.ACTIVITY),
                             onSortStateChange = { sortState = it; showToast(ctx, "Sorted by ${it.field.label} ${if (it.ascending) "↑" else "↓"}") },
+                            filterCount = activeFilters.activeCount,
+                            onFilterClick = { showFilterSheet = true },
                             containerColor = MaterialTheme.colorScheme.surface
                         )
                         PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
                             ResourceTab(
                                 selected = pagerState.currentPage == 0,
-                                label = tabLabel("Samples", filteredSamples.size, samples.size, searchQuery),
+                                label = "Samples",
                                 icon = AppIcons.Sample,
                                 contentDescription = "samples_tab_label",
                                 onClick = { scope.launch { pagerState.animateScrollToPage(0, animationSpec = TabSwitchSpec) } }
                             )
                             ResourceTab(
                                 selected = pagerState.currentPage == 1,
-                                label = tabLabel("Datasets", filteredDatasets.size, datasets.size, searchQuery),
+                                label = "Datasets",
                                 icon = AppIcons.Dataset,
                                 contentDescription = "datasets_tab_label",
                                 onClick = { scope.launch { pagerState.animateScrollToPage(1, animationSpec = TabSwitchSpec) } }
@@ -466,37 +488,24 @@ fun ProjectDetailScreen(
                             .fillMaxWidth()
                     ) { page ->
                         when (page) {
-                            0 -> SamplesList(
-                                samples = filteredSamples,
-                                isFiltered = searchQuery.isNotBlank(),
-                                fromCache = (activeLoadState as? LoadState.Success)?.fromCache ?: false,
-                                projectContextResourceIds = projectContent?.sharedSampleIds.orEmpty(),
-                                projectId = projectSlug ?: projectReference,
-                                graphExplorerUrl = graphExplorerUrl,
-                                groupBy = sampleGroupBy,
-                                sortState = sortState,
-                                onSampleClick = { uuid -> onResourceClick(uuid, sampleGroupBy.name) },
-                                loadState = activeLoadState,
-                                onRetry = { refreshProjectDetail() }
-                            )
-                            1 -> DatasetsList(
-                                datasets = filteredDatasets,
-                                isFiltered = searchQuery.isNotBlank(),
-                                fromCache = (activeLoadState as? LoadState.Success)?.fromCache ?: false,
-                                projectContextResourceIds = projectContent?.sharedDatasetIds.orEmpty(),
-                                projectId = projectSlug ?: projectReference,
-                                graphExplorerUrl = graphExplorerUrl,
-                                groupBy = datasetGroupBy,
-                                sortState = sortState,
-                                onDatasetClick = { uuid -> onResourceClick(uuid, datasetGroupBy.name) },
-                                loadState = activeLoadState,
-                                onRetry = { refreshProjectDetail() }
-                            )
+                            0 -> ResourceBrowser(sampleState, sampleBrowser.actions(onResourceClick, searchQuery), graphExplorerUrl, searchQuery)
+                            1 -> ResourceBrowser(datasetState, datasetBrowser.actions(onResourceClick, searchQuery), graphExplorerUrl, searchQuery)
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showFilterSheet) {
+        CollectionFilterSheet(
+            filters = activeFilters,
+            viewModel = facets,
+            specs = { specs(it) },
+            hideProjectFilter = true,
+            onApply = { activeFilters = it },
+            onDismiss = { showFilterSheet = false }
+        )
     }
 
     if (showJoinDialog) {
@@ -511,10 +520,6 @@ fun ProjectDetailScreen(
     }
 }
 
-private fun tabLabel(name: String, filtered: Int, total: Int, searchQuery: String): String =
-    if (searchQuery.isBlank()) "$name ($total)" else "$name ($filtered/$total)"
-
-@OptIn(ExperimentalAnimationApi::class)
 @Composable
 private fun ResourceTab(
     selected: Boolean,

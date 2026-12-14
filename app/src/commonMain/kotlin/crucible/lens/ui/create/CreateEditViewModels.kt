@@ -10,11 +10,13 @@ import crucible.lens.data.model.DatasetCreateRequest
 import crucible.lens.data.model.DatasetUpdateRequest
 import crucible.lens.data.model.Dataset
 import crucible.lens.data.model.ProjectCreateRequest
+import crucible.lens.data.model.ProjectReference
 import crucible.lens.data.model.ReassignProjectResponse
 import crucible.lens.data.model.Sample
 import crucible.lens.data.model.SampleCreateRequest
 import crucible.lens.data.model.SampleUpdateRequest
 import crucible.lens.data.model.User
+import crucible.lens.data.model.resolvedInstrumentReference
 import crucible.lens.data.model.resolvedProjectId
 import crucible.lens.ui.common.MetadataWrite
 import kotlinx.serialization.json.JsonObject
@@ -81,7 +83,7 @@ class CreateSampleViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _saveState.value = SaveState.Error("Connection error — check your network")
+                _saveState.value = SaveState.Error("Connection error - check your network")
             }
         }
     }
@@ -117,6 +119,8 @@ class CreateDatasetViewModel(
                 val newUuid = newDataset.uniqueId
                 repository.cacheResource(newUuid, newDataset, writeEpoch)
                 newDataset.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
+                (newDataset.resolvedInstrumentReference ?: request.instrumentMfid ?: request.instrumentId)
+                    ?.let { repository.invalidateInstrumentDatasets(it, writeEpoch) }
 
                 val fileFailures = mutableListOf<DatasetFileUploadResult.Failure>()
                 files.forEach { file ->
@@ -159,7 +163,7 @@ class CreateDatasetViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _saveState.value = SaveState.Error("Connection error — check your network")
+                _saveState.value = SaveState.Error("Connection error - check your network")
             }
         }
     }
@@ -294,7 +298,7 @@ class CreateProjectViewModel(
                         projectId = draft.projectId.trim(),
                         title = draft.title.trim(),
                         organization = draft.organization.trim(),
-                        projectLeadUsername = draft.leadUsername.trim().ifBlank { null }
+                        ownerRef = draft.leadUsername.trim().ifBlank { null }
                     )
                 )) {
                     is ApiResult.Success -> {
@@ -304,7 +308,9 @@ class CreateProjectViewModel(
                     is ApiResult.Error -> _saveState.value = SaveState.Error(
                         when (resp.code) {
                             400 -> "A project lead is required"
+                            403 -> "Only administrators can make someone else the project lead"
                             404 -> "Couldn't find a user with that username"
+                            422 -> "A service account can't lead a project"
                             409 -> "That project ID is already taken"
                             else -> "Save failed (${resp.code})"
                         }
@@ -313,7 +319,7 @@ class CreateProjectViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _saveState.value = SaveState.Error("Connection error — check your network")
+                _saveState.value = SaveState.Error("Connection error - check your network")
             }
         }
     }
@@ -345,7 +351,7 @@ class EditResourceViewModel(
     // metadataWrite: null = unchanged or blank, skip the API call. Merge -> PATCH (only the
     // changed keys, so a concurrent edit to any other key survives). Replace -> POST ?overwrite=true
     // (only needed when a key was deleted in the editor, since PATCH can't express a delete).
-    fun updateSample(uuid: String, request: SampleUpdateRequest, metadataWrite: MetadataWrite? = null) {
+    fun updateSample(uuid: String, request: SampleUpdateRequest, metadataWrite: MetadataWrite? = null, isPublic: Boolean? = null) {
         if (_saveState.value is SaveState.Saving) return
         _saveState.value = SaveState.Saving
         val writeEpoch = repository.captureCacheEpoch()
@@ -354,21 +360,33 @@ class EditResourceViewModel(
                 when (val resp = apiClient.service.updateSample(uuid, request)) {
                     is ApiResult.Success -> {
                         var sample = resp.data
+                        repository.cacheResource(uuid, sample, writeEpoch)
+                        sample.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
+                        if (isPublic != null) {
+                            val visibility = repository.setResourcePublic(uuid, isPublic)
+                            if (visibility is ApiResult.Error) {
+                                _saveState.value = SaveState.Error("Saved, but visibility failed to update (${visibility.code})")
+                                return@launch
+                            }
+                            sample = sample.copy(isPublic = isPublic)
+                            repository.cacheResource(uuid, sample, writeEpoch)
+                        }
                         if (metadataWrite != null) {
                             val metaResp = when (metadataWrite) {
                                 is MetadataWrite.Merge -> apiClient.service.patchResourceMetadata(uuid, metadataWrite.updates)
                                 is MetadataWrite.Replace -> apiClient.service.postResourceMetadata(uuid, metadataWrite.full, overwrite = true)
                             }
                             when (metaResp) {
-                                is ApiResult.Success -> sample = sample.copy(scientificMetadata = metaResp.data)
-                                is ApiResult.Error -> {
+                                is ApiResult.Success -> {
+                                    sample = sample.copy(scientificMetadata = metaResp.data)
                                     repository.cacheResource(uuid, sample, writeEpoch)
+                                }
+                                is ApiResult.Error -> {
                                     _saveState.value = SaveState.Error("Saved, but metadata failed to save (${metaResp.code})")
                                     return@launch
                                 }
                             }
                         }
-                        repository.cacheResource(uuid, sample, writeEpoch)
                         _saveState.value = SaveState.Success(uuid)
                     }
                     is ApiResult.Error -> _saveState.value = SaveState.Error("Save failed (${resp.code})")
@@ -376,7 +394,7 @@ class EditResourceViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _saveState.value = SaveState.Error("Connection error — check your network")
+                _saveState.value = SaveState.Error("Connection error - check your network")
             }
         }
     }
@@ -385,6 +403,7 @@ class EditResourceViewModel(
         uuid: String,
         request: DatasetUpdateRequest,
         metadataWrite: MetadataWrite? = null,
+        isPublic: Boolean? = null,
         newInstrumentMfid: String? = null,
         previousInstrumentMfid: String? = null
     ) {
@@ -396,21 +415,29 @@ class EditResourceViewModel(
                 when (val resp = apiClient.service.updateDataset(uuid, request)) {
                     is ApiResult.Success -> {
                         var dataset = resp.data
+                        repository.cacheResource(uuid, dataset, writeEpoch)
+                        dataset.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
+                        dataset.resolvedInstrumentReference?.let { repository.invalidateInstrumentDatasets(it, writeEpoch) }
+                        if (isPublic != null) {
+                            val visibility = repository.setResourcePublic(uuid, isPublic)
+                            if (visibility is ApiResult.Error) {
+                                _saveState.value = SaveState.Error("Saved, but visibility failed to update (${visibility.code})")
+                                return@launch
+                            }
+                            dataset = dataset.copy(isPublic = isPublic)
+                            repository.cacheResource(uuid, dataset, writeEpoch)
+                        }
                         if (newInstrumentMfid != null) {
                             when (val assignment = apiClient.service.assignDatasetInstrument(uuid, newInstrumentMfid)) {
                                 is ApiResult.Success -> {
                                     val instrument = assignment.data.instrument
-                                    dataset = dataset.copy(
-                                        instrument = instrument,
-                                        instrumentId = instrument.instrumentId,
-                                        instrumentName = instrument.instrumentName
-                                    )
-                                    previousInstrumentMfid?.let(repository::invalidateInstrumentDatasets)
-                                    repository.invalidateInstrumentDatasets(newInstrumentMfid)
+                                    dataset = dataset.copy(instrument = instrument)
+                                    repository.cacheResource(uuid, dataset, writeEpoch)
+                                    previousInstrumentMfid?.let { repository.invalidateInstrumentDatasets(it, writeEpoch) }
+                                    repository.invalidateInstrumentDatasets(newInstrumentMfid, writeEpoch)
                                     dataset.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
                                 }
                                 is ApiResult.Error -> {
-                                    repository.cacheResource(uuid, dataset, writeEpoch)
                                     _saveState.value = SaveState.Error("Saved, but instrument reassignment failed (${assignment.code})")
                                     return@launch
                                 }
@@ -422,15 +449,16 @@ class EditResourceViewModel(
                                 is MetadataWrite.Replace -> apiClient.service.postResourceMetadata(uuid, metadataWrite.full, overwrite = true)
                             }
                             when (metaResp) {
-                                is ApiResult.Success -> dataset = dataset.copy(scientificMetadata = metaResp.data)
-                                is ApiResult.Error -> {
+                                is ApiResult.Success -> {
+                                    dataset = dataset.copy(scientificMetadata = metaResp.data)
                                     repository.cacheResource(uuid, dataset, writeEpoch)
+                                }
+                                is ApiResult.Error -> {
                                     _saveState.value = SaveState.Error("Saved, but metadata failed to save (${metaResp.code})")
                                     return@launch
                                 }
                             }
                         }
-                        repository.cacheResource(uuid, dataset, writeEpoch)
                         _saveState.value = SaveState.Success(uuid)
                     }
                     is ApiResult.Error -> _saveState.value = SaveState.Error("Save failed (${resp.code})")
@@ -438,7 +466,7 @@ class EditResourceViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _saveState.value = SaveState.Error("Connection error — check your network")
+                _saveState.value = SaveState.Error("Connection error - check your network")
             }
         }
     }
@@ -468,14 +496,23 @@ class EditResourceViewModel(
             try {
                 when (val result = apiClient.service.reassignResourceProject(uuid, preview.newProjectId, confirm = true)) {
                     is ApiResult.Success -> {
+                        val resolvedNewProjectId = result.data.newProjectId.ifBlank { preview.newProjectId }
+                        val newProject = result.data.newProjectMfid?.let { ProjectReference(it, resolvedNewProjectId) }
                         val moved = when (val resource = repository.getCachedResource(uuid)) {
-                            is Sample -> resource.copy(projectId = result.data.newProjectId, project = null)
-                            is Dataset -> resource.copy(projectId = result.data.newProjectId, project = null)
+                            is Sample -> newProject?.let { resource.copy(project = it) }
+                            is Dataset -> newProject?.let { resource.copy(project = it) }
                             else -> null
                         }
                         if (moved != null) repository.cacheResource(uuid, moved, writeEpoch)
-                        result.data.previousProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
-                        repository.invalidateProjectData(result.data.newProjectId, writeEpoch)
+                        else repository.invalidateResource(uuid, writeEpoch)
+                        listOfNotNull(
+                            result.data.previousProjectId,
+                            result.data.previousProjectMfid,
+                            resolvedNewProjectId,
+                            result.data.newProjectMfid
+                        ).filter { it.isNotBlank() }.distinct().forEach {
+                            repository.invalidateProjectData(it, writeEpoch)
+                        }
                         _projectMoveState.value = ProjectMoveState.Success(result.data)
                     }
                     is ApiResult.Error -> _projectMoveState.value = ProjectMoveState.Error(projectMoveError(result.code))

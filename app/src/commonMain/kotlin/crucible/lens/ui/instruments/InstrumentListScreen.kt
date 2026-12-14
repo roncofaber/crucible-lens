@@ -23,18 +23,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import crucible.lens.data.model.Instrument
+import crucible.lens.data.model.InstrumentAffiliation
 import crucible.lens.data.model.InstrumentStatus
 import crucible.lens.data.util.SortField
 import crucible.lens.data.util.SortState
 import crucible.lens.data.util.applySortState
+import crucible.lens.data.util.displayLabel
 import crucible.lens.data.util.matchesSearch
 import crucible.lens.platform.getPlatformContext
 import crucible.lens.ui.common.AppScaffold
 import crucible.lens.ui.common.RefreshMenuItem
 import crucible.lens.ui.common.ToggleHiddenMenuItem
 import crucible.lens.ui.common.ErrorCard
+import crucible.lens.ui.common.ExpandChevron
 import crucible.lens.ui.common.LoadState
 import crucible.lens.ui.common.LazyColumnScrollbar
+import crucible.lens.ui.common.RoleBadge
 import crucible.lens.ui.common.ScrollToTopButton
 import crucible.lens.ui.common.SearchBar
 import crucible.lens.ui.common.ResourceListDividerInset
@@ -64,9 +68,12 @@ fun InstrumentListScreen(
     val viewModel: InstrumentListViewModel = koinViewModel()
     val loadState by viewModel.loadState.collectAsStateWithLifecycle()
     val selectedStatus by viewModel.status.collectAsStateWithLifecycle()
+    val selectedAffiliation by viewModel.affiliation.collectAsStateWithLifecycle()
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var hiddenExpanded by remember { mutableStateOf(false) }
+    var hiddenExpanded by rememberSaveable { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    var statusMenuExpanded by remember { mutableStateOf(false) }
+    var affiliationMenuExpanded by remember { mutableStateOf(false) }
     var sortState by remember { mutableStateOf(SortState(SortField.NAME, true)) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -97,12 +104,13 @@ fun InstrumentListScreen(
             sortState,
             name = { instrumentName?.lowercase() ?: uniqueId.lowercase() },
             mfid = { instrumentType?.lowercase() ?: "" },
-            date = { "" }
+            date = { createdAt ?: "" },
+            activity = { lastActivityAt ?: modifiedAt ?: createdAt ?: "" }
         )
     }
 
-    val hiddenInstrumentsList = remember(loadState, hiddenInstruments) {
-        instruments.filter { it.uniqueId in hiddenInstruments }
+    val hiddenInstrumentsList = remember(filteredInstruments, hiddenInstruments) {
+        filteredInstruments.filter { it.uniqueId in hiddenInstruments }
     }
 
 
@@ -179,7 +187,12 @@ fun InstrumentListScreen(
                                             )
                                         }
                                         DropdownMenu(expanded = sortMenuExpanded, onDismissRequest = { sortMenuExpanded = false }) {
-                                            listOf(SortField.NAME to "Name", SortField.MFID to "Type").forEach { (field, label) ->
+                                            listOf(
+                                                SortField.NAME to "Name",
+                                                SortField.MFID to "Type",
+                                                SortField.DATE to "Date created",
+                                                SortField.ACTIVITY to "Last activity"
+                                            ).forEach { (field, label) ->
                                                 DropdownMenuItem(
                                                     text = { Text(label) },
                                                     leadingIcon = {
@@ -193,7 +206,7 @@ fun InstrumentListScreen(
                                                     onClick = {
                                                         sortState = if (sortState.field == field)
                                                             sortState.copy(ascending = !sortState.ascending)
-                                                        else SortState(field, true)
+                                                        else SortState(field, field == SortField.NAME || field == SortField.MFID)
                                                         sortMenuExpanded = false
                                                     }
                                                 )
@@ -205,12 +218,73 @@ fun InstrumentListScreen(
                                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    InstrumentStatus.entries.forEach { status ->
+                                    Box {
                                         FilterChip(
-                                            selected = selectedStatus == status,
-                                            onClick = { viewModel.selectStatus(status) },
-                                            label = { Text(status.label) }
+                                            selected = selectedStatus != null,
+                                            onClick = { statusMenuExpanded = true },
+                                            label = { Text(selectedStatus?.label ?: "All statuses") },
+                                            trailingIcon = { ExpandChevron(expanded = statusMenuExpanded, modifier = Modifier.size(18.dp)) }
                                         )
+                                        DropdownMenu(
+                                            expanded = statusMenuExpanded,
+                                            onDismissRequest = { statusMenuExpanded = false }
+                                        ) {
+                                            val statusOptions = listOf<InstrumentStatus?>(null) + InstrumentStatus.entries
+                                            statusOptions.forEach { option ->
+                                                DropdownMenuItem(
+                                                    text = { Text(option?.label ?: "All statuses") },
+                                                    leadingIcon = {
+                                                        if (selectedStatus == option) {
+                                                            AppIcon(
+                                                                AppIcons.Check,
+                                                                modifier = Modifier.size(18.dp),
+                                                                tint = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        } else {
+                                                            Spacer(Modifier.size(18.dp))
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        statusMenuExpanded = false
+                                                        viewModel.selectStatus(option)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Box {
+                                        FilterChip(
+                                            selected = selectedAffiliation != null,
+                                            onClick = { affiliationMenuExpanded = true },
+                                            label = { Text(selectedAffiliation?.label ?: "All instruments") },
+                                            trailingIcon = { ExpandChevron(expanded = affiliationMenuExpanded, modifier = Modifier.size(18.dp)) }
+                                        )
+                                        DropdownMenu(
+                                            expanded = affiliationMenuExpanded,
+                                            onDismissRequest = { affiliationMenuExpanded = false }
+                                        ) {
+                                            val affiliationOptions = listOf<InstrumentAffiliation?>(null) + InstrumentAffiliation.entries
+                                            affiliationOptions.forEach { option ->
+                                                DropdownMenuItem(
+                                                    text = { Text(option?.label ?: "All instruments") },
+                                                    leadingIcon = {
+                                                        if (selectedAffiliation == option) {
+                                                            AppIcon(
+                                                                AppIcons.Check,
+                                                                modifier = Modifier.size(18.dp),
+                                                                tint = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        } else {
+                                                            Spacer(Modifier.size(18.dp))
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        affiliationMenuExpanded = false
+                                                        viewModel.selectAffiliation(option)
+                                                    }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -232,6 +306,10 @@ fun InstrumentListScreen(
                             }
                         }
                         is LoadState.Success -> if (activeInstruments.isEmpty() && hiddenInstrumentsList.isEmpty()) item(key = "__empty__") {
+                            val filterSummary = listOfNotNull(
+                                selectedAffiliation?.label?.lowercase(),
+                                selectedStatus?.label?.lowercase()
+                            ).joinToString(" ")
                             Box(
                                 modifier = Modifier.fillParentMaxWidth().fillParentMaxHeight(0.7f),
                                 contentAlignment = Alignment.Center
@@ -247,16 +325,20 @@ fun InstrumentListScreen(
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             Text(
-                                                if (searchQuery.isNotBlank()) "No matching instruments" else "No ${selectedStatus.label.lowercase()} instruments",
+                                                if (searchQuery.isNotBlank()) "No matching instruments"
+                                                else if (filterSummary.isNotBlank()) "No $filterSummary instruments"
+                                                else "No instruments",
                                                 style = MaterialTheme.typography.titleMedium
                                             )
                                         }
                                         Text(
-                                            if (searchQuery.isNotBlank()) "No instruments match your search." else "No instruments have ${selectedStatus.label.lowercase()} status.",
+                                            if (searchQuery.isNotBlank()) "No instruments match your search."
+                                            else if (filterSummary.isNotBlank()) "No $filterSummary instruments found."
+                                            else "No instruments registered yet.",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        if (canRegisterInstrument && searchQuery.isBlank() && selectedStatus == InstrumentStatus.Active) {
+                                        if (canRegisterInstrument && searchQuery.isBlank() && (selectedStatus == null || selectedStatus == InstrumentStatus.Active)) {
                                             OutlinedButton(onClick = onCreateInstrument) {
                                                 AppIcon(AppIcons.Add, modifier = Modifier.size(18.dp))
                                                 Spacer(Modifier.width(8.dp))
@@ -371,6 +453,12 @@ private fun InstrumentCard(
 ) {
     val status = InstrumentStatus.fromApi(instrument.status)
     val showStatus = status != null && status != InstrumentStatus.Active
+    val role = instrument.role
+    val activityDate = instrument.lastActivityAt?.let { crucible.lens.data.util.formatDateTime(it).substringBefore(" · ") }
+    val subtitleText = listOfNotNull(
+        instrument.location?.takeIf { it.isNotBlank() },
+        activityDate?.let { "Active $it" }
+    ).joinToString(" · ")
     ListItem(
         headlineContent = {
             Text(
@@ -380,18 +468,21 @@ private fun InstrumentCard(
                 overflow = TextOverflow.Ellipsis
             )
         },
-        supportingContent = if (!instrument.location.isNullOrBlank() || showStatus) {
+        supportingContent = if (subtitleText.isNotBlank() || showStatus || role != null) {
             {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!instrument.location.isNullOrBlank()) {
+                    if (subtitleText.isNotBlank()) {
                         Text(
-                            instrument.location,
+                            subtitleText,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    if (role != null) {
+                        RoleBadge(role = role.name, label = role.displayLabel())
                     }
                     if (showStatus) {
                         Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {

@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,10 +62,11 @@ import crucible.lens.ui.common.RoleDropdownField
 fun ServiceAccountsScreen(
     viewModel: ServiceAccountsViewModel,
     onBack: () -> Unit,
-    onHome: () -> Unit
+    onHome: () -> Unit,
+    onSignInAgain: () -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var showCreate by remember { mutableStateOf(false) }
+    var showCreate by rememberSaveable { mutableStateOf(false) }
     val context = getPlatformContext()
 
     state.credential?.let { credential ->
@@ -78,6 +80,8 @@ fun ServiceAccountsScreen(
         CreateServiceAccountDialog(
             isCreating = state.isCreating,
             error = state.createError,
+            recentSignInRequired = state.recentSignInRequired,
+            onSignInAgain = onSignInAgain,
             onCreate = viewModel::create,
             onDismiss = {
                 if (!state.isCreating) {
@@ -96,6 +100,8 @@ fun ServiceAccountsScreen(
             isSavingRole = state.isSavingRole,
             isRotating = state.isRotatingKey,
             error = state.mutationError,
+            recentSignInRequired = state.recentSignInRequired,
+            onSignInAgain = onSignInAgain,
             onRoleChange = viewModel::updateRole,
             onRotate = viewModel::rotateKey,
             onDismiss = viewModel::dismissDetail
@@ -170,7 +176,8 @@ private fun ServiceAccountRow(account: ServiceAccountSummary, enabled: Boolean, 
             AppIcon(AppIcons.Key, tint = MaterialTheme.colorScheme.primary)
             Column(modifier = Modifier.weight(1f)) {
                 Text("@${account.username}", style = MaterialTheme.typography.titleMedium)
-                Text(account.platformRole.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val activeSuffix = account.lastActiveAt?.takeIf { it.isNotBlank() }?.let { " · Active ${formatDateTime(it).substringBefore(" · ")}" } ?: ""
+                Text("${account.platformRole.label}$activeSuffix", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             AppIcon(AppIcons.NavigateNext)
         }
@@ -181,10 +188,12 @@ private fun ServiceAccountRow(account: ServiceAccountSummary, enabled: Boolean, 
 private fun CreateServiceAccountDialog(
     isCreating: Boolean,
     error: String?,
+    recentSignInRequired: Boolean,
+    onSignInAgain: () -> Unit,
     onCreate: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var username by remember { mutableStateOf("") }
+    var username by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Create service account") },
@@ -203,8 +212,12 @@ private fun CreateServiceAccountDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onCreate(username) }, enabled = username.isNotBlank() && !isCreating) {
-                if (isCreating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Create")
+            if (recentSignInRequired) {
+                TextButton(onClick = onSignInAgain) { Text("Sign in again") }
+            } else {
+                TextButton(onClick = { onCreate(username) }, enabled = username.isNotBlank() && !isCreating) {
+                    if (isCreating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Create")
+                }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !isCreating) { Text("Cancel") } }
@@ -217,6 +230,8 @@ private fun ServiceAccountDetailDialog(
     isSavingRole: Boolean,
     isRotating: Boolean,
     error: String?,
+    recentSignInRequired: Boolean,
+    onSignInAgain: () -> Unit,
     onRoleChange: (PlatformRole) -> Unit,
     onRotate: () -> Unit,
     onDismiss: () -> Unit
@@ -243,6 +258,9 @@ private fun ServiceAccountDetailDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(account.uniqueId, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                account.lastActiveAt?.takeIf { it.isNotBlank() }?.let {
+                    Text("Last active ${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall)
+                }
                 if (account.platformRole == PlatformRole.Support) {
                     Text("Platform role", style = MaterialTheme.typography.labelLarge)
                     RoleBadge(role = "support", label = account.platformRole.label)
@@ -260,14 +278,21 @@ private fun ServiceAccountDetailDialog(
                 account.apiKeyStatus?.let {
                     Text(if (it.valid) "API key valid" else "API key invalid", style = MaterialTheme.typography.labelLarge)
                     Text("Created ${formatDateTime(it.createdAt)}", style = MaterialTheme.typography.bodySmall)
-                    Text("Expires ${formatDateTime(it.expiresAt)}", style = MaterialTheme.typography.bodySmall)
+                    it.lastUsedAt?.takeIf(String::isNotBlank)?.let { used ->
+                        Text("Last used ${formatDateTime(used)}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(it.expiresAt?.let { expiry -> "Expires ${formatDateTime(expiry)}" } ?: "Never expires", style = MaterialTheme.typography.bodySmall)
                 }
                 if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {
-            Button(onClick = { confirmRotation = true }, enabled = !isSavingRole && !isRotating) {
-                if (isRotating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Rotate key")
+            if (recentSignInRequired) {
+                Button(onClick = onSignInAgain) { Text("Sign in again") }
+            } else {
+                Button(onClick = { confirmRotation = true }, enabled = !isSavingRole && !isRotating) {
+                    if (isRotating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Rotate key")
+                }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !isSavingRole && !isRotating) { Text("Close") } }

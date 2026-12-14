@@ -13,6 +13,13 @@ object MetadataHolder {
 
     fun take(): JsonObject? {
         isDirty = false
-        return metadata
+        val result = metadata
+        metadata = null
+        return result
+    }
+
+    fun clear() {
+        metadata = null
+        isDirty = false
     }
 }

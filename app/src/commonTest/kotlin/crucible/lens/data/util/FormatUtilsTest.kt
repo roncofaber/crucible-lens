@@ -10,6 +10,16 @@ import kotlin.time.Instant
 class FormatUtilsTest {
 
     @Test
+    fun orcidLinksUseLinkedIdentityAndOnlyAcceptLegacyOrcidIds() {
+        val orcid = "0000-0002-1825-0097"
+        val user = crucible.lens.data.model.User(uniqueId = "01K00000000000000000000000")
+        assertEquals(null, user.linkedOrcid())
+        assertEquals(orcid, user.copy(orcid = orcid).linkedOrcid())
+        assertEquals(orcid, user.copy(uniqueId = orcid).linkedOrcid())
+        assertEquals(null, user.copy(orcid = "invalid/path").linkedOrcid())
+    }
+
+    @Test
     fun formatDateTimeConvertsUtcOffsetToLocalTimezone() {
         // A fixed UTC instant. Whatever the device's local timezone, this must not be displayed
         // as if the raw 14:32 UTC clock time were already local — see the historical bug this

@@ -7,11 +7,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import crucible.lens.ui.common.AppIcon
 import crucible.lens.ui.common.AppIconToken
 import crucible.lens.ui.common.AppIcons
@@ -39,6 +41,7 @@ import crucible.lens.data.model.Sample
 import crucible.lens.data.util.SortField
 import crucible.lens.data.util.SortState
 import crucible.lens.data.util.applySortState
+import crucible.lens.data.util.formatDateTime
 import crucible.lens.data.util.matchesSearch
 import crucible.lens.ui.common.ErrorCard
 import crucible.lens.ui.common.RefreshMenuItem
@@ -71,6 +74,8 @@ fun ProjectsListScreen(
     onProjectClick: (String) -> Unit,
     pinnedProjects: Set<String> = emptySet(),
     onTogglePin: (String) -> Unit = {},
+    archivedProjects: Set<String> = emptySet(),
+    onToggleArchive: (String) -> Unit = {},
     syncedProjects: Set<String> = emptySet(),
     onToggleSync: (String) -> Unit = {},
     onManageSyncedProjects: () -> Unit = {},
@@ -84,14 +89,14 @@ fun ProjectsListScreen(
     val viewModel: ProjectsListViewModel = koinViewModel()
     val repository = koinInject<CrucibleRepository>()
     val dataSyncManager = koinInject<DataSyncManager>()
-    val loadState by viewModel.loadState.collectAsState()
+    val loadState by viewModel.loadState.collectAsStateWithLifecycle()
     val refreshScope = rememberCoroutineScope()
     // Pending-request counts are cheap enough to refresh alongside the project list itself
     // (see fetchPendingJoinRequestCounts) — one extra call per refresh, not per project.
     fun refreshProjects() {
         viewModel.load(forceRefresh = true)
         val ledProjectIds = (loadState as? LoadState.Success)?.data
-            ?.filter { it.projectLeadOrcid == currentUserOrcid }
+            ?.filter { it.leadUniqueId == currentUserOrcid }
             ?.map { it.projectId }
             ?: emptyList()
         if (currentUserOrcid != null && ledProjectIds.isNotEmpty()) {
@@ -102,12 +107,15 @@ fun ProjectsListScreen(
             }
         }
     }
-    val projectCounts by viewModel.projectCounts.collectAsState()
+    val projectCounts by viewModel.projectCounts.collectAsStateWithLifecycle()
     // Persistent cache summaries - loaded immediately for instant display
     // Saveable so a group's collapsed/expanded state survives opening a project and coming back.
     var syncedExpanded by rememberSaveable { mutableStateOf(true) }
     var unsyncedExpanded by rememberSaveable { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    var archivedExpanded by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var filterLedByMe by rememberSaveable { mutableStateOf(false) }
+    var filterActiveOnly by rememberSaveable { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var sortState by remember { mutableStateOf(SortState(SortField.NAME, true)) }
     val scope = rememberCoroutineScope()
@@ -136,7 +144,6 @@ fun ProjectsListScreen(
             .filter { it.uniqueId in syncedProjects }
             .sortedByDescending { it.uniqueId in pinnedProjects }
 
-        // Track consecutive failures to stop on network errors (thread-safe for concurrent launches)
         var consecutiveFailures = 0
         val maxConsecutiveFailures = 5
 
@@ -147,7 +154,7 @@ fun ProjectsListScreen(
                 return@LaunchedEffect
             }
             batch.forEach { project ->
-                launch(kotlinx.coroutines.Dispatchers.Default) {
+                launch {
                     try {
                         val (samples, datasets) = if (accountId != null) {
                             dataSyncManager.syncProject(platformContext, accountId, project.toSyncTarget()).let {
@@ -183,8 +190,8 @@ fun ProjectsListScreen(
     // it's updated the same moment fetchProjectData populates the sample/dataset cache in the
     // preload effect above, so results still improve as background preload completes rather than
     // going stale until searchQuery changes again.
-    val filteredProjects = remember(allProjects, searchQuery, projectCounts) {
-        if (searchQuery.isBlank()) {
+    val filteredProjects = remember(allProjects, searchQuery, projectCounts, filterLedByMe, filterActiveOnly, currentUserOrcid) {
+        val textFiltered = if (searchQuery.isBlank()) {
             allProjects
         } else {
             allProjects.filter { project ->
@@ -192,7 +199,7 @@ fun ProjectsListScreen(
                 val matchesProject = project.title?.contains(searchQuery, ignoreCase = true) == true ||
                     project.projectId.contains(searchQuery, ignoreCase = true) ||
                     project.organization?.contains(searchQuery, ignoreCase = true) == true ||
-                    project.lead?.email?.contains(searchQuery, ignoreCase = true) == true
+                    project.owner?.email?.contains(searchQuery, ignoreCase = true) == true
 
                 // Search in cached samples
                 val matchesSamples = repository.getCachedProjectSamples(project.projectId)
@@ -205,21 +212,42 @@ fun ProjectsListScreen(
                 matchesProject || matchesSamples || matchesDatasets
             }
         }
+        textFiltered.filter { project ->
+            (!filterLedByMe || currentUserOrcid == null || project.leadUniqueId == currentUserOrcid) &&
+                (!filterActiveOnly || project.status == null || project.status.equals("active", ignoreCase = true))
+        }
     }
     // Cheap bookkeeping (sort/pin/pending-unsync), unlike the search above - recomputed on every
     // recomposition is fine since it's just comparisons over the already-filtered project list.
     val syncedProjectsList = filteredProjects
-        .filter { it.uniqueId in syncedProjects && pendingUnsync[it.uniqueId] != true }
+        .filter { it.uniqueId in syncedProjects && it.uniqueId !in archivedProjects && pendingUnsync[it.uniqueId] != true }
         .applySortState(
             sortState,
             name = { title?.lowercase() ?: projectId.lowercase() },
-            mfid = { projectId },
-            date = { createdAt ?: "" }
+            mfid = { projectId.lowercase() },
+            date = { createdAt ?: "" },
+            activity = { lastActivityAt ?: modifiedAt ?: createdAt ?: "" }
         )
         // Pinned always float to top regardless of sort
         .sortedByDescending { it.uniqueId in pinnedProjects }
     val unsyncedProjectsList = filteredProjects
-        .filter { it.uniqueId !in syncedProjects }
+        .filter { it.uniqueId !in syncedProjects && it.uniqueId !in archivedProjects }
+        .applySortState(
+            sortState,
+            name = { title?.lowercase() ?: projectId.lowercase() },
+            mfid = { projectId.lowercase() },
+            date = { createdAt ?: "" },
+            activity = { lastActivityAt ?: modifiedAt ?: createdAt ?: "" }
+        )
+    val archivedProjectsList = filteredProjects
+        .filter { it.uniqueId in archivedProjects }
+        .applySortState(
+            sortState,
+            name = { title?.lowercase() ?: projectId.lowercase() },
+            mfid = { projectId.lowercase() },
+            date = { createdAt ?: "" },
+            activity = { lastActivityAt ?: modifiedAt ?: createdAt ?: "" }
+        )
 
     AppScaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -264,42 +292,73 @@ fun ProjectsListScreen(
                     // Search bar sits outside LazyColumn so group headers can stick
                     // without pushing the search bar off-screen
                     Surface(color = MaterialTheme.colorScheme.background) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            SearchBar(
-                                query = searchQuery,
-                                onQueryChange = { searchQuery = it },
-                                placeholder = "Search by name, ID, or project lead…",
-                                modifier = Modifier.weight(1f)
-                            )
-                            Box {
-                                IconButton(onClick = { sortMenuExpanded = true }) {
-                                    AppIcon(AppIcons.Sort,
-                                        modifier = Modifier.size(20.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                SearchBar(
+                                    query = searchQuery,
+                                    onQueryChange = { searchQuery = it },
+                                    placeholder = "Search by name, ID, or project lead…",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box {
+                                    IconButton(onClick = { sortMenuExpanded = true }) {
+                                        AppIcon(AppIcons.Sort,
+                                            modifier = Modifier.size(20.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    DropdownMenu(expanded = sortMenuExpanded, onDismissRequest = { sortMenuExpanded = false }) {
+                                        listOf(
+                                            SortField.NAME to "Name",
+                                            SortField.MFID to "Project ID",
+                                            SortField.DATE to "Date created",
+                                            SortField.ACTIVITY to "Last activity"
+                                        ).forEach { (field, label) ->
+                                            DropdownMenuItem(
+                                                text = { Text(label) },
+                                                leadingIcon = {
+                                                    if (sortState.field == field)
+                                                        AppIcon(if (sortState.ascending) AppIcons.ParentResource else AppIcons.ChildResource,
+                                                            modifier = Modifier.size(14.dp),
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    else Spacer(Modifier.size(14.dp))
+                                                },
+                                                onClick = {
+                                                    sortState = if (sortState.field == field)
+                                                        sortState.copy(ascending = !sortState.ascending)
+                                                    else SortState(field, field != SortField.DATE && field != SortField.ACTIVITY)
+                                                    sortMenuExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
-                                DropdownMenu(expanded = sortMenuExpanded, onDismissRequest = { sortMenuExpanded = false }) {
-                                    listOf(SortField.NAME to "Name", SortField.DATE to "Date created").forEach { (field, label) ->
-                                        DropdownMenuItem(
-                                            text = { Text(label) },
-                                            leadingIcon = {
-                                                if (sortState.field == field)
-                                                    AppIcon(if (sortState.ascending) AppIcons.ParentResource else AppIcons.ChildResource,
-                                                        modifier = Modifier.size(14.dp),
-                                                        tint = MaterialTheme.colorScheme.primary
-                                                    )
-                                                else Spacer(Modifier.size(14.dp))
-                                            },
-                                            onClick = {
-                                                sortState = if (sortState.field == field)
-                                                    sortState.copy(ascending = !sortState.ascending)
-                                                else SortState(field, true)
-                                                sortMenuExpanded = false
-                                            }
+                            }
+                            val hasNonActiveProjects = allProjects.any { it.status != null && !it.status.equals("active", ignoreCase = true) }
+                            if (currentUserOrcid != null || hasNonActiveProjects || filterActiveOnly) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (currentUserOrcid != null) {
+                                        FilterChip(
+                                            selected = filterLedByMe,
+                                            onClick = { filterLedByMe = !filterLedByMe },
+                                            label = { Text("Led by me") },
+                                            leadingIcon = if (filterLedByMe) {{ AppIcon(AppIcons.Check, modifier = Modifier.size(18.dp)) }} else null
+                                        )
+                                    }
+                                    if (hasNonActiveProjects || filterActiveOnly) {
+                                        FilterChip(
+                                            selected = filterActiveOnly,
+                                            onClick = { filterActiveOnly = !filterActiveOnly },
+                                            label = { Text("Active only") },
+                                            leadingIcon = if (filterActiveOnly) {{ AppIcon(AppIcons.Check, modifier = Modifier.size(18.dp)) }} else null
                                         )
                                     }
                                 }
@@ -361,8 +420,9 @@ fun ProjectsListScreen(
                             }
                         }
                         else -> {
-                            // Show message when search returns no results
-                            if (searchQuery.isNotBlank() && filteredProjects.isEmpty()) {
+                            val hasActiveFilter = searchQuery.isNotBlank() || filterLedByMe || filterActiveOnly
+                            // Show message when search or filter returns no results
+                            if (hasActiveFilter && filteredProjects.isEmpty()) {
                                 item(key = "__no_search_results__") {
                                     Box(modifier = Modifier.fillParentMaxWidth(), contentAlignment = Alignment.Center) {
                                         Card(
@@ -380,7 +440,7 @@ fun ProjectsListScreen(
                                                     )
                                                 }
                                                 Text(
-                                                    text = "No projects match \"$searchQuery\"",
+                                                    text = if (searchQuery.isNotBlank()) "No projects match \"$searchQuery\"" else "No projects match the selected filters.",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -442,7 +502,11 @@ fun ProjectsListScreen(
                                                 onTogglePin(project.uniqueId)
                                             },
                                             onManage = { onManageProject(project.uniqueId) },
-                                            onToggleSyncAction = { onToggleSync(project.uniqueId) }
+                                            onToggleSyncAction = { onToggleSync(project.uniqueId) },
+                                            onToggleArchive = {
+                                                showToast(platformContext, "Archived ${project.title ?: project.projectId}")
+                                                onToggleArchive(project.uniqueId)
+                                            }
                                         )
                                     }
                                     }
@@ -485,7 +549,60 @@ fun ProjectsListScreen(
                                                     onTogglePin = {},
                                                     isSynced = false,
                                                     onManage = { onManageProject(project.uniqueId) },
-                                                    onToggleSyncAction = { onToggleSync(project.uniqueId) }
+                                                    onToggleSyncAction = { onToggleSync(project.uniqueId) },
+                                                    onToggleArchive = {
+                                                        showToast(platformContext, "Archived ${project.title ?: project.projectId}")
+                                                        onToggleArchive(project.uniqueId)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (archivedProjectsList.isNotEmpty()) {
+                                    stickyHeader(key = "__archived_header__") {
+                                        SectionHeader(
+                                            title = "Archived",
+                                            count = archivedProjectsList.size,
+                                            icon = AppIcons.HideContent,
+                                            expanded = archivedExpanded,
+                                            onToggle = { archivedExpanded = !archivedExpanded }
+                                        )
+                                    }
+
+                                    if (archivedExpanded) {
+                                        itemsIndexed(archivedProjectsList, key = { _, it -> "archived_${it.uniqueId}" }) { index, project ->
+                                            if (index > 0) {
+                                                HorizontalDivider(modifier = Modifier.padding(start = ResourceListDividerInset))
+                                            }
+                                            SwipeToHideItem(
+                                                direction = SwipeToDismissBoxValue.StartToEnd,
+                                                action = SwipeAction(
+                                                    icon = AppIcons.ShowContent,
+                                                    label = "Unarchive",
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                                ),
+                                                onDismiss = {
+                                                    showToast(platformContext, "Unarchived ${project.title ?: project.projectId}")
+                                                    onToggleArchive(project.uniqueId)
+                                                }
+                                            ) {
+                                                ProjectCard(
+                                                    project = project,
+                                                    counts = projectCounts[project.projectId],
+                                                    onClick = { onProjectClick(project.uniqueId) },
+                                                    isPinned = false,
+                                                    onTogglePin = {},
+                                                    isSynced = project.uniqueId in syncedProjects,
+                                                    isArchived = true,
+                                                    onManage = { onManageProject(project.uniqueId) },
+                                                    onToggleSyncAction = { onToggleSync(project.uniqueId) },
+                                                    onToggleArchive = {
+                                                        showToast(platformContext, "Unarchived ${project.title ?: project.projectId}")
+                                                        onToggleArchive(project.uniqueId)
+                                                    }
                                                 )
                                             }
                                         }
@@ -540,11 +657,14 @@ private fun ProjectCard(
     isPinned: Boolean = false,
     onTogglePin: () -> Unit = {},
     isSynced: Boolean = true,
+    isArchived: Boolean = false,
     onManage: () -> Unit = {},
-    onToggleSyncAction: () -> Unit = {}
+    onToggleSyncAction: () -> Unit = {},
+    onToggleArchive: () -> Unit = {}
 ) {
     // Only show ID when it differs from the display name
     val showId = project.title != null && project.title != project.projectId
+    val activityDate = project.lastActivityAt?.let { crucible.lens.data.util.formatDateTime(it).substringBefore(" · ") }
     // Only ever non-null/non-zero for projects the caller leads — DataSyncManager's preload
     // scopes this fetch to led projects, so a non-lead's cache entry for this id is just absent.
     val repository = koinInject<CrucibleRepository>()
@@ -555,6 +675,11 @@ private fun ProjectCard(
         menu = { dismiss ->
             ManageProjectMenuItem { dismiss(); onManage() }
             ToggleSyncMenuItem(isSynced) { dismiss(); onToggleSyncAction() }
+            DropdownMenuItem(
+                text = { Text(if (isArchived) "Unarchive project" else "Archive project") },
+                leadingIcon = { AppIcon(if (isArchived) AppIcons.ShowContent else AppIcons.HideContent) },
+                onClick = { dismiss(); onToggleArchive() }
+            )
             CopyIdMenuItem { dismiss(); copyToClipboard(platformCtx, project.projectId) }
         }
     ) { onLongClick ->
@@ -567,30 +692,50 @@ private fun ProjectCard(
                     overflow = TextOverflow.Ellipsis
                 )
             },
-            supportingContent = if (showId) {
-                { IdText(project.projectId, modifier = Modifier.padding(start = 4.dp)) }
+            supportingContent = if (showId || activityDate != null) {
+                {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (showId) {
+                            IdText(project.projectId, modifier = Modifier.padding(start = 4.dp))
+                        }
+                        if (showId && activityDate != null) {
+                            Text("·", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (activityDate != null) {
+                            Text(
+                                text = "Active $activityDate",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             } else null,
             leadingContent = {
                 NotificationDot(count = pendingRequestCount) {
                     AppIcon(AppIcons.Project,
-                        tint = if (isSynced) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (isSynced && !isArchived) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             },
             trailingContent = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (isSynced) {
+                    if (isSynced && !isArchived) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.End) {
                             CountChip(icon = AppIcons.Sample, count = counts?.first, loading = counts?.first == null)
                             CountChip(icon = AppIcons.Dataset, count = counts?.second, loading = counts?.second == null)
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
-                        IconButton(onClick = onTogglePin, modifier = Modifier.size(40.dp)) {
-                            AppIcon(AppIcons.Pinned, filled = isPinned,
-                                modifier = Modifier.size(20.dp),
-                                tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        if (!isArchived) {
+                            IconButton(onClick = onTogglePin, modifier = Modifier.size(40.dp)) {
+                                AppIcon(AppIcons.Pinned, filled = isPinned,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         AppIcon(AppIcons.NavigateNext, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }

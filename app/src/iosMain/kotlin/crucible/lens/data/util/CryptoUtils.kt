@@ -9,6 +9,15 @@ import platform.CoreCrypto.CC_SHA256_DIGEST_LENGTH
 
 actual object PlatformCrypto {
     @OptIn(ExperimentalForeignApi::class)
+    actual fun randomBytes(size: Int): ByteArray = ByteArray(size).also { bytes ->
+        bytes.usePinned {
+            check(platform.Security.SecRandomCopyBytes(platform.Security.kSecRandomDefault, size.toULong(), it.addressOf(0)) == platform.Security.errSecSuccess) {
+                "Secure randomness is unavailable"
+            }
+        }
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
     actual fun sha256Hex(bytes: ByteArray): String {
         val digest = UByteArray(CC_SHA256_DIGEST_LENGTH)
         bytes.usePinned { src ->

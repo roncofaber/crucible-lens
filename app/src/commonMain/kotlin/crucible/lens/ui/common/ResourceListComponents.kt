@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -103,7 +105,11 @@ fun ResourceControlsBar(
     sortState: SortState,
     onSortStateChange: (SortState) -> Unit,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.background
+    containerColor: Color = MaterialTheme.colorScheme.background,
+    filterCount: Int = 0,
+    onFilterClick: (() -> Unit)? = null,
+    sortFields: List<SortField> = SortField.entries,
+    showSearch: Boolean = true
 ) {
     var groupMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -114,7 +120,7 @@ fun ResourceControlsBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SearchBar(
+            if (showSearch) SearchBar(
                 query = searchQuery,
                 onQueryChange = onSearchChange,
                 placeholder = searchPlaceholder,
@@ -122,6 +128,19 @@ fun ResourceControlsBar(
                 shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             )
+            if (onFilterClick != null) {
+                BadgedBox(
+                    badge = {
+                        if (filterCount > 0) {
+                            Badge { Text(filterCount.toString()) }
+                        }
+                    }
+                ) {
+                    IconButton(onClick = onFilterClick) {
+                        AppIcon(AppIcons.Filter, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
             Box {
                 IconButton(onClick = { groupMenuExpanded = true }) {
                     AppIcon(AppIcons.GroupBy, modifier = Modifier.size(20.dp))
@@ -150,7 +169,7 @@ fun ResourceControlsBar(
                     MenuSectionLabel("Sort by")
                     // Deliberately left open on click so the same entry can be tapped again to flip
                     // the direction without reopening the menu.
-                    SortField.entries.forEach { field ->
+                    sortFields.forEach { field ->
                         DropdownMenuItem(
                             text = {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

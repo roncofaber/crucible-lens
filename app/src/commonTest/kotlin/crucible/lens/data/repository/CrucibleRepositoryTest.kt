@@ -6,6 +6,7 @@ import crucible.lens.data.model.Dataset
 import crucible.lens.data.model.JoinRequest
 import crucible.lens.data.model.Project
 import crucible.lens.data.model.ResourceLink
+import crucible.lens.data.model.ProjectReference
 import crucible.lens.data.model.Sample
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -105,8 +106,8 @@ class CrucibleRepositoryTest {
     @Test
     fun persistedProjectDataSeedsOfflineListsAndResources() {
         val repository = CrucibleRepository(ApiClient())
-        val sample = Sample(uniqueId = "sample-1", projectId = "project-1")
-        val dataset = Dataset(uniqueId = "dataset-1", projectId = "project-1")
+        val sample = Sample(uniqueId = "sample-1", project = ProjectReference("mfid-" + "project-1", "project-1"))
+        val dataset = Dataset(uniqueId = "dataset-1", project = ProjectReference("mfid-" + "project-1", "project-1"))
 
         repository.seedPersistedProjectData(
             CachedProjectContent("mfid-project-1", "project-1", listOf(sample), listOf(dataset), cachedAt = 1234L)
@@ -135,8 +136,8 @@ class CrucibleRepositoryTest {
             CachedProjectContent(
                 projectMfid = "mfid-project-1",
                 projectSlug = "project-1",
-                samples = listOf(Sample(uniqueId = "sample-1", sampleName = "Summary", projectId = "project-1")) +
-                    (2..100).map { Sample(uniqueId = "sample-$it", projectId = "project-1") },
+                samples = listOf(Sample(uniqueId = "sample-1", sampleName = "Summary", project = ProjectReference("mfid-" + "project-1", "project-1"))) +
+                    (2..100).map { Sample(uniqueId = "sample-$it", project = ProjectReference("mfid-" + "project-1", "project-1")) },
                 datasets = emptyList(),
                 cachedAt = 1234L
             )
@@ -160,6 +161,55 @@ class CrucibleRepositoryTest {
 
         assertEquals("After", (repository.getCachedResource("sample-1") as Sample).sampleName)
         assertEquals(listOf(link), (repository.getCachedResource("sample-1") as Sample).links)
+    }
+
+    @Test
+    fun resourceMutationResponseKeepsOwnerAndTakesNewAssignments() {
+        val repository = CrucibleRepository(ApiClient())
+        val oldOwner = crucible.lens.data.model.User(uniqueId = "0000-0001", username = "old-owner")
+        val oldProject = crucible.lens.data.model.ProjectReference(uniqueId = "mfid-proj-1", projectId = "proj-1", title = "Project 1")
+        val oldInstrument = crucible.lens.data.model.InstrumentReference(
+            uniqueId = "mfid-inst-1",
+            instrumentId = "inst-1",
+            instrumentName = "Instrument 1"
+        )
+        repository.cacheResource(
+            "dataset-1",
+            Dataset(
+                uniqueId = "dataset-1",
+                datasetName = "Before",
+                owner = oldOwner,
+                project = oldProject,
+                instrument = oldInstrument
+            )
+        )
+
+        repository.cacheResource(
+            "dataset-1",
+            Dataset(
+                uniqueId = "dataset-1",
+                datasetName = "After",
+                owner = null,
+                project = null,
+                instrument = null
+            )
+        )
+
+        val updated = repository.getCachedResource("dataset-1") as Dataset
+        assertEquals(oldOwner, updated.owner)
+        assertNull(updated.project)
+        assertNull(updated.instrument)
+    }
+
+    @Test
+    fun pendingJoinRequestCountCanBeObservedAndInvalidated() = runTest {
+        val repository = CrucibleRepository(ApiClient())
+        assertNull(repository.observeDatasetFiles("dataset-1").first())
+
+        repository.setPendingJoinRequestCount("proj-1", 3)
+        assertEquals(3, repository.observePendingJoinRequestCount("proj-1").first())
+        repository.invalidatePendingJoinRequestCount("proj-1")
+        assertNull(repository.getCachedPendingJoinRequestCount("proj-1"))
     }
 
     @Test
@@ -303,22 +353,4 @@ class CrucibleRepositoryTest {
         assertNull(repository.getCachedMyJoinRequests())
     }
 
-    @Test
-    fun fetchSiblingsReturnsSingleItemListWhenResourceHasNoProjectId() = runTest {
-        val repository = CrucibleRepository(ApiClient())
-        val sample = Sample(uniqueId = "s1", sampleName = "Sample 1", projectId = null)
-        val result = repository.fetchSiblings(sample, groupBy = null)
-        assertEquals(listOf(sample), result)
-    }
-
-    @Test
-    fun fetchSiblingsFallsBackToSingleItemWhenNetworkUnavailable() = runTest {
-        val repository = CrucibleRepository(ApiClient())
-        val sample = Sample(uniqueId = "s1", sampleName = "A", projectId = "p1", sampleType = "TypeX")
-        // No project cache populated and no real network in this JVM unit test — getFilteredSamples
-        // will throw or return an error; fetchSiblings must not propagate that as a crash, and must
-        // still return a list containing at least the resource itself.
-        val result = repository.fetchSiblings(sample, groupBy = null)
-        assertEquals(true, result.any { it.uniqueId == "s1" })
-    }
 }

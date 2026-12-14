@@ -13,7 +13,7 @@ import kotlin.test.assertEquals
 
 class CrucibleApiServiceOwnerExpansionTest {
     @Test
-    fun sampleReadsSkipEmbeddedDatasetsAndRetainLinks() = runTest {
+    fun sampleReadsOmitDeprecatedDatasetExpansionAndRetainLinks() = runTest {
         val requests = mutableListOf<Triple<String, String?, String?>>()
         val engine = MockEngine { request ->
             requests += Triple(
@@ -22,7 +22,7 @@ class CrucibleApiServiceOwnerExpansionTest {
                 request.url.parameters["include_links"]
             )
             respond(
-                content = """{"unique_id":"sample-mfid","resource_type":"sample","datasets":null,"links":[]}""",
+                content = """{"unique_id":"sample-mfid","resource_type":"sample","links":[]}""",
                 status = HttpStatusCode.OK,
                 headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
             )
@@ -37,8 +37,8 @@ class CrucibleApiServiceOwnerExpansionTest {
 
         assertEquals(
             listOf<Triple<String, String?, String?>>(
-                Triple("/api/samples/sample-mfid", "false", "true"),
-                Triple("/api/resources/sample-mfid", "false", "true")
+                Triple("/api/samples/sample-mfid", null, "true"),
+                Triple("/api/resources/sample-mfid", null, "true")
             ),
             requests
         )

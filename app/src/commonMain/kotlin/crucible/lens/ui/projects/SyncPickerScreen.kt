@@ -126,6 +126,7 @@ fun SyncPickerScreen(
                         if (!isFirstRun) {
                             scope.launch {
                                 prefs.setSyncedProjects(suggested)
+                                accountId?.let { dataSyncManager.retainProjects(platformContext, it, suggested) }
                             }
                         }
                     },
@@ -151,6 +152,9 @@ fun SyncPickerScreen(
                             if (!isFirstRun) {
                                 scope.launch {
                                     prefs.setSyncedProjects(localSelection)
+                                    if (!isSelected) {
+                                        accountId?.let { dataSyncManager.removeProject(platformContext, it, project.uniqueId) }
+                                    }
                                 }
                             }
                         }

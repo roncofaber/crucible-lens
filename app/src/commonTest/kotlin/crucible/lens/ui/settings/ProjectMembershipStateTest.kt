@@ -94,4 +94,5 @@ class ProjectMembershipStateTest {
         assertEquals("This user may already be a project member", addToProjectError(409))
         assertEquals("Crucible service error (503)", addToProjectError(503))
     }
+
 }

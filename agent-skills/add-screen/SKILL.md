@@ -7,7 +7,7 @@ description: Add a Compose Multiplatform feature screen with its route, encoded 
 
 ## Route and navigation
 
-Add the route to `ui/navigation/Screen.kt`. Encode every dynamic path segment with `encodeRouteSegment` when navigating and decode it through the navigation argument APIs at the destination.
+Add the route to `ui/navigation/Screen.kt`. Encode every dynamic path segment and query parameter value with `encodeRouteSegment` when navigating and decode it through the navigation argument APIs at the destination.
 
 Register the destination in `ui/navigation/NavGraph.kt`. Follow nearby destinations for transitions, argument declarations, back navigation, deep links, and scanner integration. Do not pass resource snapshots through routes; pass stable identifiers and load through the repository.
 
@@ -27,6 +27,7 @@ Resolve screen-scoped dependencies with `koinViewModel()` or `koinInject()`. Obt
 - Use `AppIcon(AppIcons.X)`, `MaterialTheme.shapes`, `AppElevation`, the stock typography ramp, and motion specs from `AppAnimations.kt`.
 - Reuse shared components in `ui/common` before adding a local variant.
 - Use `collectAsStateWithLifecycle` for lifecycle-bound state.
+- Use `rememberSaveable` for form state that must survive navigating to a child route (such as `MetadataEditor` or `AddFiles`) and returning.
 
 ## Documentation and tests
 

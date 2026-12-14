@@ -504,7 +504,7 @@ private fun HomePinnedProjects(
 
     // Confirmation dialog for unpin
     val pendingProjectName = pendingUnpinProjectId?.let { id ->
-        pinnedList.find { it.projectId == id }?.title ?: id
+        pinnedList.find { it.uniqueId == id || it.projectId == id }?.let { it.title ?: it.projectId } ?: id
     }
     val pendingInstrumentName = pendingUnpinInstrumentId?.let { id ->
         pinnedInstrumentList.find { it.uniqueId == id }?.instrumentName ?: id

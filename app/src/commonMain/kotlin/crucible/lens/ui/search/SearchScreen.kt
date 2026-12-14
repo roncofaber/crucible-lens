@@ -32,7 +32,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import crucible.lens.data.model.ResourceSearchResult
 import crucible.lens.data.repository.CrucibleRepository
-import crucible.lens.ui.common.FilterSheet
+import crucible.lens.ui.common.CollectionFilterSheet
 import crucible.lens.ui.common.SearchFilters
 import crucible.lens.ui.common.SectionHeader
 import crucible.lens.ui.common.EmptyListCard
@@ -42,6 +42,14 @@ import crucible.lens.ui.common.UserResultItem
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import crucible.lens.data.api.*
+import crucible.lens.ui.common.FacetSuggestionsViewModel
+import crucible.lens.ui.common.toSampleCollectionQuery
+import crucible.lens.ui.common.toDatasetCollectionQuery
+import crucible.lens.data.repository.ResourceSequences
+import crucible.lens.data.repository.ResourceSequence
+import crucible.lens.data.model.Sample
+import crucible.lens.data.model.Dataset
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -62,7 +70,8 @@ fun SearchScreen(
     onUserClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     userOrcid: String? = null,
-    graphExplorerUrl: String = ""
+    graphExplorerUrl: String = "",
+    onCollectionResourceClick: (String, String?) -> Unit = { id, _ -> onResourceClick(id) }
 ) {
     val viewModel: SearchViewModel = koinViewModel()
     val searchState by viewModel.state.collectAsStateWithLifecycle()
@@ -81,9 +90,12 @@ fun SearchScreen(
     var datasetsExpanded by rememberSaveable { mutableStateOf(true) }
     var usersExpanded by rememberSaveable { mutableStateOf(true) }
 
+    val facets: FacetSuggestionsViewModel = koinViewModel(key = "search-facets")
+    val sequences = koinInject<ResourceSequences>()
+    fun facetSpecs(filters: SearchFilters) = listOf(CollectionSpec(ResourceKind.Sample, samples = filters.toSampleCollectionQuery()), CollectionSpec(ResourceKind.Dataset, datasets = filters.toDatasetCollectionQuery()))
     val activeFilters = searchState.filters
     val isFilterLoading = searchState.isLoading && activeFilters.isActive && !metadataMode
-    var showFilterSheet by remember { mutableStateOf(false) }
+    var showFilterSheet by rememberSaveable { mutableStateOf(false) }
 
     val nameResults = searchState.resourceResults
     val userResults = searchState.userResults
@@ -114,8 +126,14 @@ fun SearchScreen(
     // Active results for current mode, with client-side text filter applied in filter mode
     val activeResults: List<ResourceSearchResult> = when {
         metadataMode -> metadataResults ?: emptyList()
-        filtersActive && textQuery.length >= 3 ->
-            nameResults.filter { it.name?.contains(textQuery, ignoreCase = true) == true }
+        filtersActive && textQuery.isNotBlank() ->
+            nameResults.filter { item ->
+                item.name?.contains(textQuery, ignoreCase = true) == true ||
+                    item.uniqueId.contains(textQuery, ignoreCase = true) ||
+                    item.projectId?.contains(textQuery, ignoreCase = true) == true ||
+                    item.projectLabel?.contains(textQuery, ignoreCase = true) == true ||
+                    item.scientificMetadata?.toString()?.contains(textQuery, ignoreCase = true) == true
+            }
         else -> nameResults
     }.let { results ->
         if (!metadataMode && showMineOnly && userOrcid != null) {
@@ -128,7 +146,7 @@ fun SearchScreen(
     // Group by resource type for section headers
     val projectResults = activeResults.filter { it.resourceType == "project" }
     val sampleResults = activeResults.filter { it.resourceType == "sample" }
-    val datasetResults = activeResults.filter { it.resourceType == "dataset" }
+    val datasetResults = activeResults.filter { it.resourceType == "dataset" || (metadataMode && it.resourceType == null) }
 
     // Quick category filter chips - narrows the result list to one of
     // People/Projects/Samples/Datasets, single-select like Instagram's Top/Accounts/Tags tabs or
@@ -150,6 +168,13 @@ fun SearchScreen(
     val visibleProjectResults = if (selectedCategory == null || selectedCategory == SearchResultCategory.Projects) projectResults else emptyList()
     val visibleSampleResults = if (selectedCategory == null || selectedCategory == SearchResultCategory.Samples) sampleResults else emptyList()
     val visibleDatasetResults = if (selectedCategory == null || selectedCategory == SearchResultCategory.Datasets) datasetResults else emptyList()
+    fun openResult(result: ResourceSearchResult, results: List<ResourceSearchResult>, kind: ResourceKind) {
+        val items = results.map { item ->
+            if (kind == ResourceKind.Sample) Sample(uniqueId = item.uniqueId, sampleName = item.name)
+            else Dataset(uniqueId = item.uniqueId, datasetName = item.name)
+        }
+        onCollectionResourceClick(result.uniqueId, sequences.start(ResourceSequence(CollectionSpec(kind), ResourcePage(items), fixedResults = true)))
+    }
     val hasVisibleResults = visibleUserResults.isNotEmpty() || visibleProjectResults.isNotEmpty() ||
         visibleSampleResults.isNotEmpty() || visibleDatasetResults.isNotEmpty()
 
@@ -192,7 +217,6 @@ fun SearchScreen(
                                     if (activeFilters.isActive) Badge { Text(activeFilters.activeCount.toString()) }
                                 }) {
                                     IconButton(onClick = {
-                                        viewModel.loadFacetSuggestions()
                                         showFilterSheet = true
                                     }) {
                                         AppIcon(AppIcons.Filter)
@@ -292,6 +316,10 @@ fun SearchScreen(
                                 isFiltered = false,
                                 emptyMessage = "Type at least 3 characters to search samples, datasets, projects, and people"
                             )
+                            filtersActive && !metadataMode -> FilteredResourceSearch(
+                                if (showMineOnly) activeFilters.copy(ownedByMe = true, ownerId = "") else activeFilters,
+                                query, graphExplorerUrl, onCollectionResourceClick
+                            )
                             isSearchLoading -> Column(modifier = Modifier.fillMaxSize()) {
                                 // First row previews People's avatar-leading shape - it renders
                                 // first when present, unlike the icon-less ResourceRow sections.
@@ -322,9 +350,9 @@ fun SearchScreen(
                                 defaultIcon = AppIcons.SearchOff,
                                 isFiltered = false,
                                 emptyMessage = if (metadataMode)
-                                    "No metadata matches found — try a different term"
+                                    "No metadata matches found - try a different term"
                                 else
-                                    "No name matches found — try metadata search"
+                                    "No name matches found - try metadata search"
                             )
                             selectedCategory != null && !hasVisibleResults && mfidCandidate == null -> EmptyListCard(
                                 resourceName = "Results",
@@ -380,7 +408,7 @@ fun SearchScreen(
                                     }
                                 }
 
-                                // Projects (name mode only — metadata search doesn't return projects)
+                                // Projects (name mode only - metadata search doesn't return projects)
                                 if (visibleProjectResults.isNotEmpty()) {
                                     item(key = "header_projects") { SectionHeader(title = "Projects", count = visibleProjectResults.size, icon = AppIcons.Project,
                                             expanded = projectsExpanded, onToggle = { projectsExpanded = !projectsExpanded }) }
@@ -424,7 +452,7 @@ fun SearchScreen(
                                             projectId = result.projectId,
                                             resourceType = result.resourceType ?: "sample",
                                             showDivider = index > 0
-                                        ) { onResourceClick(result.uniqueId) }
+                                        ) { openResult(result, visibleSampleResults, ResourceKind.Sample) }
                                     }
                                 }
 
@@ -450,9 +478,9 @@ fun SearchScreen(
                                             snippet = snippet,
                                             graphExplorerUrl = graphExplorerUrl,
                                             projectId = result.projectId,
-                                            resourceType = result.resourceType ?: "sample",
+                                            resourceType = result.resourceType ?: "dataset",
                                             showDivider = index > 0
-                                        ) { onResourceClick(result.uniqueId) }
+                                        ) { openResult(result, visibleDatasetResults, ResourceKind.Dataset) }
                                     }
                                 }
                             }
@@ -465,11 +493,10 @@ fun SearchScreen(
     }
 
     if (showFilterSheet) {
-        FilterSheet(
+        CollectionFilterSheet(
             filters = activeFilters,
-            suggestions = searchState.facetSuggestions,
-            suggestionsError = searchState.facetError,
-            onRetrySuggestions = { viewModel.loadFacetSuggestions(forceRefresh = true) },
+            viewModel = facets,
+            specs = { facetSpecs(it) },
             onApply = viewModel::setFilters,
             onDismiss = { showFilterSheet = false }
         )

@@ -12,7 +12,7 @@ fun suggestedProjectIds(
     currentUserOrcid: String?,
     pinnedProjects: Set<String>
 ): Set<String> = projects
-    .filter { it.uniqueId in pinnedProjects || (currentUserOrcid != null && it.projectLeadOrcid == currentUserOrcid) }
+    .filter { it.uniqueId in pinnedProjects || (currentUserOrcid != null && it.leadUniqueId == currentUserOrcid) }
     .map { it.uniqueId }
     .toSet()
 

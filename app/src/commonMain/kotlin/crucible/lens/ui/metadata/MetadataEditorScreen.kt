@@ -36,7 +36,7 @@ fun MetadataEditorScreen(
     }
     var parseError by remember { mutableStateOf<String?>(null) }
 
-    // Derived field count — recomputed only when jsonText changes.
+    // Derived field count - recomputed only when jsonText changes.
     val fieldCount by remember {
         derivedStateOf {
             if (jsonText.isBlank()) 0
@@ -59,7 +59,7 @@ fun MetadataEditorScreen(
             onDone()
         } catch (e: Exception) {
             parseError = e.message?.substringAfter(":")?.trim()?.ifBlank { null }
-                ?: "Invalid JSON — check for missing commas, quotes, or brackets"
+                ?: "Invalid JSON - check for missing commas, quotes, or brackets"
         }
     }
 
@@ -71,7 +71,7 @@ fun MetadataEditorScreen(
             parseError = null
         } catch (e: Exception) {
             parseError = e.message?.substringAfter(":")?.trim()?.ifBlank { null }
-                ?: "Cannot format — fix syntax errors first"
+                ?: "Cannot format - fix syntax errors first"
         }
     }
 
@@ -98,7 +98,7 @@ fun MetadataEditorScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // JSON text editor — takes all remaining space.
+            // JSON text editor - takes all remaining space.
             OutlinedTextField(
                 value = jsonText,
                 onValueChange = { jsonText = it; parseError = null },

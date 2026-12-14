@@ -13,15 +13,27 @@ import crucible.lens.ui.common.AppIcons
 import crucible.lens.ui.common.AppTopBar
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import crucible.lens.data.model.AccessGrant
+import crucible.lens.data.model.AccessPrincipalType
 import crucible.lens.data.model.Instrument
 import crucible.lens.data.model.InstrumentStatus
+import crucible.lens.data.model.ResourceGrantRole
 import crucible.lens.data.model.User
+import crucible.lens.data.util.accessGrantMutationTarget
+import crucible.lens.data.util.asGrantRole
+import crucible.lens.data.util.displayLabel
 import crucible.lens.data.util.userDisplayName
+import crucible.lens.ui.access.AccessCandidateType
+import crucible.lens.ui.access.AddAccessDialog
+import crucible.lens.ui.access.EditAccessDialog
+import crucible.lens.ui.access.grantName
+import crucible.lens.ui.access.principalIcon
 import crucible.lens.ui.common.AppScaffold
 import crucible.lens.ui.common.ConfirmationDialog
 import crucible.lens.ui.common.ErrorCard
@@ -33,6 +45,7 @@ import crucible.lens.ui.common.OwnershipTransferProgressDialog
 import crucible.lens.ui.common.OwnershipTransferState
 import crucible.lens.ui.common.ResourceIdRenameDialog
 import crucible.lens.ui.common.ResourceRenameState
+import crucible.lens.ui.common.RoleBadge
 import crucible.lens.ui.common.UserIdentityRow
 import crucible.lens.ui.common.SearchPickerField
 import crucible.lens.ui.common.UserPickerItemContent
@@ -54,6 +67,9 @@ fun ManageInstrumentScreen(
     val serviceAccountsState by viewModel.serviceAccountsState.collectAsStateWithLifecycle()
     val serviceAccountAddState by viewModel.serviceAccountAddState.collectAsStateWithLifecycle()
     val serviceAccountRemovalState by viewModel.serviceAccountRemovalState.collectAsStateWithLifecycle()
+    val memberAddState by viewModel.memberAddState.collectAsStateWithLifecycle()
+    val memberEditState by viewModel.memberEditState.collectAsStateWithLifecycle()
+    val memberRemoveState by viewModel.memberRemoveState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val isEditing = editState !is InstrumentEditState.Idle
 
@@ -159,6 +175,47 @@ fun ManageInstrumentScreen(
             onDismiss = viewModel::dismissRemoveServiceAccount
         )
         else -> Unit
+    }
+
+    memberAddState?.let { current ->
+        AddAccessDialog(
+            state = current,
+            allowedRoles = (state as? InstrumentManageState.Loaded)?.allowedGrantRoles.orEmpty(),
+            candidateTypes = listOf(AccessCandidateType.User),
+            onTypeChange = viewModel::selectMemberCandidateType,
+            onQueryChange = viewModel::updateMemberCandidateQuery,
+            onRetrySearch = viewModel::retryMemberCandidateSearch,
+            onSelectCandidate = viewModel::selectMemberCandidate,
+            onRoleChange = viewModel::selectAddMemberRole,
+            onConfirm = viewModel::addMember,
+            onDismiss = viewModel::dismissAddMember
+        )
+    }
+
+    memberEditState?.let { current ->
+        EditAccessDialog(
+            state = current,
+            allowedRoles = (state as? InstrumentManageState.Loaded)?.allowedGrantRoles.orEmpty(),
+            onRoleChange = viewModel::selectEditMemberRole,
+            onRemove = viewModel::requestRemoveMemberGrant,
+            onConfirm = viewModel::saveEditedMemberGrant,
+            onDismiss = viewModel::dismissEditMemberGrant
+        )
+    }
+
+    memberRemoveState?.let { current ->
+        val grant = current.grant
+        ConfirmationDialog(
+            icon = AppIcons.PersonRemove,
+            title = "Remove access?",
+            text = current.error
+                ?: "${grantName(grant)} will lose direct ${grant.permission.name.lowercase()} access to this instrument.",
+            confirmLabel = if (current.isRemoving) "Removing..." else "Remove",
+            isDestructive = true,
+            confirmEnabled = !current.isRemoving,
+            onConfirm = viewModel::confirmRemoveMemberGrant,
+            onDismiss = viewModel::dismissRemoveMemberGrant
+        )
     }
 
     LaunchedEffect(renameState) {
@@ -271,8 +328,8 @@ fun ManageInstrumentScreen(
                         is InstrumentEditState.SaveError -> {
                             val draft = when (es) {
                                 is InstrumentEditState.Editing -> es
+                                is InstrumentEditState.Saving -> es.draft
                                 is InstrumentEditState.SaveError -> es.draft
-                                else -> return@Column
                             }
                             InstrumentEditCard(
                                 draft = draft,
@@ -291,6 +348,16 @@ fun ManageInstrumentScreen(
                             )
                         }
                     }
+                    if (editState is InstrumentEditState.Idle && (s.canManageAccess || s.members.isNotEmpty())) {
+                        InstrumentMembersCard(
+                            members = s.members,
+                            canManageAccess = s.canManageAccess,
+                            allowedGrantRoles = s.allowedGrantRoles,
+                            onAdd = viewModel::showAddMember,
+                            onEdit = viewModel::editMemberGrant,
+                            onUserClick = onUserClick
+                        )
+                    }
                     if (s.canManageAccess && editState is InstrumentEditState.Idle) {
                         ServiceAccountsCard(
                             state = serviceAccountsState,
@@ -298,6 +365,87 @@ fun ManageInstrumentScreen(
                             onAdd = viewModel::showAddServiceAccount,
                             onRemove = viewModel::confirmRemoveServiceAccount
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstrumentMembersCard(
+    members: List<AccessGrant>,
+    canManageAccess: Boolean,
+    allowedGrantRoles: List<ResourceGrantRole>,
+    onAdd: () -> Unit,
+    onEdit: (AccessGrant) -> Unit,
+    onUserClick: (String) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Members (${members.size})", style = MaterialTheme.typography.titleMedium)
+                if (canManageAccess && allowedGrantRoles.isNotEmpty()) {
+                    TextButton(onClick = onAdd) {
+                        AppIcon(AppIcons.PersonAdd, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add")
+                    }
+                }
+            }
+            if (members.isEmpty()) {
+                Text("No direct access grants", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                members.forEach { grant ->
+                    val canEditGrant = canManageAccess &&
+                        accessGrantMutationTarget(grant) != null &&
+                        grant.permission.asGrantRole() in allowedGrantRoles
+                    val userClickTarget = if (grant.principalType == AccessPrincipalType.User) {
+                        grant.slug?.removePrefix("@") ?: grant.principalId
+                    } else null
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .let { mod ->
+                                if (userClickTarget != null) {
+                                    mod.clickable { onUserClick(userClickTarget) }
+                                } else mod
+                            },
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AppIcon(
+                            principalIcon(grant.principalType),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(grantName(grant), style = MaterialTheme.typography.bodyLarge)
+                            val supporting = listOfNotNull(
+                                grant.principalType.displayLabel(),
+                                grant.slug
+                            ).joinToString(" · ")
+                            Text(
+                                supporting,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        RoleBadge(grant.permission.name)
+                        if (canEditGrant) {
+                            IconButton(onClick = { onEdit(grant) }) {
+                                AppIcon(AppIcons.Edit, modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -560,8 +708,8 @@ private fun InstrumentInfoCard(instrument: Instrument, onUserClick: (String) -> 
             InfoRow(icon = AppIcons.Straighten, label = "Model", value = instrument.model ?: "—")
             InfoRow(icon = AppIcons.Place, label = "Location", value = instrument.location ?: "—")
             val owner = instrument.owner
-            val ownerIdentifier = owner?.username ?: owner?.uniqueId ?: instrument.ownerOrcid
-            val ownerDisplay = owner?.let { userDisplayName(it) } ?: instrument.ownerOrcid ?: "Not available"
+            val ownerIdentifier = owner?.username ?: owner?.uniqueId
+            val ownerDisplay = owner?.let { userDisplayName(it) } ?: "Not available"
             if (ownerIdentifier != null) {
                 ClickableInfoRow(icon = AppIcons.Person, label = "Owner", value = ownerDisplay, onClick = { onUserClick(ownerIdentifier) })
             } else {

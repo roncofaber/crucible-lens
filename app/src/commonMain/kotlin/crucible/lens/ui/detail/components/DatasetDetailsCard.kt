@@ -26,7 +26,6 @@ import crucible.lens.platform.getPlatformContext
 import crucible.lens.platform.openUrl
 import crucible.lens.ui.common.IdText
 import crucible.lens.ui.common.StandardSizeAnim
-import kotlinx.serialization.json.JsonPrimitive
 
 @Composable
 internal fun DatasetDetailsCard(
@@ -79,7 +78,7 @@ internal fun DatasetDetailsCard(
             Spacer(modifier = Modifier.height(4.dp))
 
             // Deletion warning
-            val datasetDeletionStatus = (dataset.deletionRequest?.get("status") as? JsonPrimitive)?.content
+            val datasetDeletionStatus = dataset.deletionRequest?.status
             if (datasetDeletionStatus != null) {
                 Surface(
                     color = when (datasetDeletionStatus) {
@@ -156,9 +155,9 @@ internal fun DatasetDetailsCard(
                                 onClick = { onUserClick(dataset.owner.username) }
                             )
                         }
-                        dataset.ownerOrcid != null -> ClickableInfoRow(
-                            icon = AppIcons.User, label = "Owner", value = dataset.ownerOrcid,
-                            onClick = { onUserClick(dataset.ownerOrcid) }
+                        dataset.owner?.uniqueId != null -> ClickableInfoRow(
+                            icon = AppIcons.User, label = "Owner", value = dataset.owner.uniqueId,
+                            onClick = { onUserClick(dataset.owner.uniqueId) }
                         )
                         else -> InfoRow(icon = AppIcons.User, label = "Owner", value = "None")
                     }

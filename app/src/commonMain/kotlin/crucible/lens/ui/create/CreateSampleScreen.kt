@@ -1,10 +1,12 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:Suppress("DEPRECATION")
+@file:OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 package crucible.lens.ui.create
 import androidx.compose.material3.ExperimentalMaterial3Api
 import crucible.lens.ui.common.AppIcon
 import crucible.lens.ui.common.AppIcons
 import crucible.lens.ui.common.AppTopBar
 import crucible.lens.ui.common.DiscardChangesDialog
+import crucible.lens.ui.common.NullableJsonObjectSaver
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,13 +16,17 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crucible.lens.data.model.Project
 import crucible.lens.data.model.SampleCreateRequest
 import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.ui.create.DuplicateHolder
 import crucible.lens.ui.metadata.MetadataHolder
 import crucible.lens.platform.currentIsoDateTime
+import crucible.lens.platform.getPlatformContext
+import crucible.lens.platform.showToast
 import crucible.lens.ui.common.DateTimePickerField
 import crucible.lens.ui.create.CreateSampleViewModel
 import crucible.lens.ui.create.SaveState
@@ -43,7 +49,7 @@ fun CreateSampleScreen(
     var timestamp by rememberSaveable { mutableStateOf(prefill?.timestamp ?: currentIsoDateTime()) }
     var selectedProjectId by rememberSaveable { mutableStateOf(prefill?.projectId ?: initialProjectId) }
     var projectDropdownExpanded by remember { mutableStateOf(false) }
-    var metadata by remember { mutableStateOf<JsonObject?>(null) }
+    var metadata by rememberSaveable(stateSaver = NullableJsonObjectSaver) { mutableStateOf(null) }
     var isPublic by rememberSaveable { mutableStateOf(false) }
 
     val repository = koinInject<CrucibleRepository>()
@@ -51,9 +57,10 @@ fun CreateSampleScreen(
     val selectedProject = projects.firstOrNull { it.projectId == selectedProjectId }
 
     val createViewModel: CreateSampleViewModel = koinViewModel()
-    val saveState by createViewModel.saveState.collectAsState()
+    val saveState by createViewModel.saveState.collectAsStateWithLifecycle()
     val isSaving = saveState is SaveState.Saving
     val snackbarHostState = remember { SnackbarHostState() }
+    val ctx = getPlatformContext()
 
     // Only the fields a user could have actually typed/toggled - timestamp defaults to "now" on
     // first composition, so it would always read as dirty if included here.
@@ -61,11 +68,16 @@ fun CreateSampleScreen(
         !metadata.isNullOrEmpty() || isPublic || (initialProjectId == null && selectedProjectId != null)
     var pendingNavigation by remember { mutableStateOf<(() -> Unit)?>(null) }
 
+    BackHandler(enabled = hasUnsavedChanges && !isSaving) {
+        pendingNavigation = onBack
+    }
+
     LaunchedEffect(saveState) {
         when (val s = saveState) {
             is SaveState.Success -> {
+                if (s.uploadWarning != null) showToast(ctx, s.uploadWarning)
+                MetadataHolder.clear()
                 createViewModel.resetState()
-                if (s.uploadWarning != null) snackbarHostState.showSnackbar(s.uploadWarning)
                 onCreated(s.uuid)
             }
             is SaveState.Error   -> { snackbarHostState.showSnackbar(s.message); createViewModel.resetState() }
@@ -82,7 +94,11 @@ fun CreateSampleScreen(
 
     pendingNavigation?.let { action ->
         DiscardChangesDialog(
-            onConfirm = { pendingNavigation = null; action() },
+            onConfirm = {
+                MetadataHolder.clear()
+                pendingNavigation = null
+                action()
+            },
             onDismiss = { pendingNavigation = null }
         )
     }
@@ -92,9 +108,9 @@ fun CreateSampleScreen(
         topBar = {
             AppTopBar(
                 title = "New Sample",
-                onBack = { if (hasUnsavedChanges) pendingNavigation = onBack else onBack() },
+                onBack = { if (hasUnsavedChanges) pendingNavigation = onBack else { MetadataHolder.clear(); onBack() } },
                 actions = {
-                    IconButton(onClick = { if (hasUnsavedChanges) pendingNavigation = onHome else onHome() }) {
+                    IconButton(onClick = { if (hasUnsavedChanges) pendingNavigation = onHome else { MetadataHolder.clear(); onHome() } }) {
                         AppIcon(AppIcons.Home)
                     }
                 }

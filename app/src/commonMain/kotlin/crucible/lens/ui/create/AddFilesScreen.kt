@@ -17,6 +17,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import crucible.lens.data.api.ApiClient
+import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.data.upload.DatasetFileUploadCheckpoint
 import crucible.lens.data.upload.DatasetFileAttachment
 import crucible.lens.data.upload.DatasetFileUploadRequest
@@ -49,7 +50,7 @@ private data class PendingFileUpload(
 fun AddFilesScreen(
     onBack: () -> Unit,
     onDone: () -> Unit,
-    // When non-null: upload mode — files are uploaded immediately on Done
+    // When non-null: upload mode - files are uploaded immediately on Done
     datasetUuid: String? = null
 ) {
     val isUploadMode = datasetUuid != null
@@ -71,6 +72,7 @@ fun AddFilesScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val platformContext = getPlatformContext()
     val apiClient = koinInject<ApiClient>()
+    val repository = koinInject<CrucibleRepository>()
     val fileUploader = remember(apiClient) { DatasetFileUploader(apiClient) }
 
     fun pendingCameraFile(bytes: ByteArray): PendingFileUpload {
@@ -130,6 +132,14 @@ fun AddFilesScreen(
                         results += result
                         if (result is DatasetFileUploadResult.Failure) {
                             failedFiles += file.copy(checkpoint = result.checkpoint)
+                        }
+                    }
+                    if (results.any { it is DatasetFileUploadResult.Success }) {
+                        repository.invalidateDatasetFiles(datasetUuid)
+                        repository.invalidateThumbnails(datasetUuid)
+                        scope.launch {
+                            repository.fetchDatasetFiles(datasetUuid, forceRefresh = true)
+                            repository.fetchThumbnails(datasetUuid, forceRefresh = true)
                         }
                     }
                     val summary = summarizeDatasetFileUploads(results)

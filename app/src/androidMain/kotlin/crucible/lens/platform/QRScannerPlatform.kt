@@ -26,10 +26,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -59,6 +61,7 @@ actual fun QRScannerWithPermission(
     val context = LocalContext.current
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnScanned by rememberUpdatedState(onScanned)
 
     var cameraGranted by remember {
         mutableStateOf(
@@ -94,6 +97,23 @@ actual fun QRScannerWithPermission(
     }
 
     if (cameraGranted) {
+        val barcodeScanner = remember {
+            val options = BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .build()
+            BarcodeScanning.getClient(options)
+        }
+        var boundCameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+
+        DisposableEffect(barcodeScanner) {
+            onDispose {
+                try {
+                    boundCameraProvider?.unbindAll()
+                } catch (_: Exception) {}
+                barcodeScanner.close()
+            }
+        }
+
         AndroidView(
             modifier = modifier,
             factory = { ctx ->
@@ -103,22 +123,18 @@ actual fun QRScannerWithPermission(
 
                 cameraProviderFuture.addListener({
                     val cameraProvider = cameraProviderFuture.get()
+                    boundCameraProvider = cameraProvider
 
                     val preview = Preview.Builder().build().also {
                         it.setSurfaceProvider(previewView.surfaceProvider)
                     }
-
-                    val options = BarcodeScannerOptions.Builder()
-                        .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                        .build()
-                    val barcodeScanner = BarcodeScanning.getClient(options)
 
                     val analyzer = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
 
                     analyzer.setAnalyzer(executor, QRAnalyzer(barcodeScanner) { code ->
-                        if (onScanned(code)) {
+                        if (currentOnScanned(code)) {
                             cameraProvider.unbindAll()
                         }
                     })

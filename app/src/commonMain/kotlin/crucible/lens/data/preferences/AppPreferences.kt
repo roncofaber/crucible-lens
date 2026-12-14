@@ -19,6 +19,7 @@ interface AppPreferences {
     // StateFlows — always have a current value, no initial value needed at collection sites
     val isLoaded: StateFlow<Boolean>
     val apiKey: StateFlow<String?>
+    val oauthSession: StateFlow<crucible.lens.data.auth.OAuthSession?>
     val activeAccountId: StateFlow<String?>
     val apiBaseUrl: StateFlow<String>
     val graphExplorerUrl: StateFlow<String>
@@ -30,6 +31,7 @@ interface AppPreferences {
     val lastVisitedResourceName: StateFlow<String?>
     val floatingScanButton: StateFlow<Boolean>
     val pinnedProjects: StateFlow<Set<String>>
+    val archivedProjects: StateFlow<Set<String>>
     val syncedProjects: StateFlow<Set<String>>
     val syncSetupComplete: StateFlow<Boolean>
     val pinnedInstruments: StateFlow<Set<String>>
@@ -37,6 +39,8 @@ interface AppPreferences {
     val userOrcid: StateFlow<String?>
     val userProfile: StateFlow<User?>
     val resourceHistory: StateFlow<List<HistoryItem>>
+    val recordRecentResources: StateFlow<Boolean>
+    val preferencesEtag: StateFlow<String?>
     val sampleGroupBy: StateFlow<String>
     val datasetGroupBy: StateFlow<String>
     val instrumentGroupBy: StateFlow<String>
@@ -46,6 +50,7 @@ interface AppPreferences {
 
     // Saves
     suspend fun saveApiKey(key: String)
+    suspend fun saveOAuthSession(session: crucible.lens.data.auth.OAuthSession)
     suspend fun activateAccount(accountId: String)
     suspend fun deactivateAccount()
     suspend fun saveApiBaseUrl(url: String)
@@ -59,15 +64,25 @@ interface AppPreferences {
     suspend fun clearApiKey()
     suspend fun togglePinnedProject(id: String)
     suspend fun setPinnedProjects(ids: Set<String>)
+    suspend fun toggleArchivedProject(id: String)
+    suspend fun setArchivedProjects(ids: Set<String>)
     suspend fun toggleSyncedProject(id: String)
     suspend fun setSyncedProjects(ids: Set<String>)
     suspend fun togglePinnedInstrument(id: String)
+    suspend fun setPinnedInstruments(ids: Set<String>)
     suspend fun toggleHiddenInstrument(id: String)
+    suspend fun setHiddenInstruments(ids: Set<String>)
     suspend fun saveSyncSetupComplete(complete: Boolean)
     suspend fun saveUserOrcid(orcid: String?)
     suspend fun saveUserProfile(user: User?)
     suspend fun clearUserProfile()
+    suspend fun saveRecordRecentResources(enabled: Boolean)
+    suspend fun savePreferencesEtag(etag: String?)
     suspend fun addToHistory(uuid: String, name: String, resourceType: String? = null, projectId: String? = null)
+    suspend fun removeFromHistory(uuid: String)
+    suspend fun mergeHistory(items: List<HistoryItem>)
+    suspend fun mergeHistoryIfCurrent(items: List<HistoryItem>, isCurrent: () -> Boolean)
+    suspend fun applySyncedPreferences(preferences: SyncedAccountPreferences, etag: String, isCurrent: () -> Boolean)
     suspend fun clearHistory()
     suspend fun saveSampleGroupBy(value: String)
     suspend fun saveDatasetGroupBy(value: String)
@@ -77,10 +92,11 @@ interface AppPreferences {
     suspend fun saveProjectResultLimit(limit: Int)
 
     companion object {
+        const val MAX_HISTORY_ITEMS = 50
         const val PROJECT_TAB_SAMPLES = "SAMPLES"
         const val PROJECT_TAB_DATASETS = "DATASETS"
-        const val DEFAULT_API_BASE_URL = "https://crucible.lbl.gov/api/v3/"
-        const val RETIRED_API_BASE_URL = "https://crucible.lbl.gov/api/v2/"
+        const val DEFAULT_API_BASE_URL = "https://crucible.lbl.gov/api/v4/"
+        val RETIRED_API_BASE_URLS = setOf("https://crucible.lbl.gov/api/v2/", "https://crucible.lbl.gov/api/v3/")
         const val DEFAULT_GRAPH_EXPLORER_URL = "https://crucible.lbl.gov/explore/"
         const val THEME_MODE_SYSTEM = "system"
         const val THEME_MODE_LIGHT = "light"
@@ -92,7 +108,7 @@ interface AppPreferences {
 }
 
 internal fun migrateOfficialApiBaseUrl(url: String): String =
-    if (url.trim().trimEnd('/') + "/" == AppPreferences.RETIRED_API_BASE_URL) {
+    if (url.trim().trimEnd('/') + "/" in AppPreferences.RETIRED_API_BASE_URLS) {
         AppPreferences.DEFAULT_API_BASE_URL
     } else {
         url

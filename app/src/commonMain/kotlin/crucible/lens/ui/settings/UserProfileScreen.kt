@@ -17,6 +17,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crucible.lens.data.model.Project
 import crucible.lens.data.preferences.AppPreferences
+import crucible.lens.data.util.formatDateTime
+import crucible.lens.data.util.linkedOrcid
 import crucible.lens.data.util.isSameUser
 import crucible.lens.platform.getPlatformContext
 import crucible.lens.platform.openUrl
@@ -116,17 +118,25 @@ fun UserProfileScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
+                                        u.lastActiveAt?.takeIf { it.isNotBlank() }?.let { activeAt ->
+                                            Text(
+                                                "Last active ${formatDateTime(activeAt)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
 
                                 // ── ORCID row ─────────────────────────────────────
-                                if (u.uniqueId != null) {
+                                val linkedOrcid = u.linkedOrcid()
+                                if (linkedOrcid != null) {
                                     HorizontalDivider()
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable {
-                                                openUrl(platformCtx, "https://orcid.org/${u.uniqueId}")
+                                                openUrl(platformCtx, "https://orcid.org/$linkedOrcid")
                                             }
                                             .padding(horizontal = 16.dp, vertical = 12.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -147,7 +157,7 @@ fun UserProfileScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             Text(
-                                                u.uniqueId,
+                                                linkedOrcid,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.primary
                                             )

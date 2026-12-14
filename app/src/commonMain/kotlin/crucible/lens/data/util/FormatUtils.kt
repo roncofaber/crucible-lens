@@ -75,6 +75,10 @@ fun userDisplayName(firstName: String?, lastName: String?, username: String?, un
     return name ?: username?.let { "@$it" } ?: uniqueId ?: "Unknown"
 }
 
+private val orcidPattern = Regex("[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]")
+
+fun User.linkedOrcid(): String? = (orcid ?: uniqueId)?.takeIf { orcidPattern.matches(it) }
+
 fun userDisplayName(user: User?): String =
     userDisplayName(user?.firstName, user?.lastName, user?.username, user?.uniqueId)
 

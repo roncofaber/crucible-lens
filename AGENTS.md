@@ -29,6 +29,7 @@ Crucible Lens is a Kotlin Multiplatform and Compose Multiplatform app for Androi
 | `dev/style.md` | Compose opt-ins, spacing, cards, elevation, typography, motion, top bars, search, pickers, and dialogs |
 | `dev/platform-parity.md` | Shared and platform-specific behavior, iOS gaps, and iOS build setup |
 | `dev/icons.md` | Material Symbols manifest for `AppIcons` tokens |
+| `dev/roadmap.md` | Phased API alignment and feature roadmap |
 | `PRIVACY.md` | Published legal privacy representation, edited only with explicit approval |
 
 ## Project skills
@@ -99,13 +100,13 @@ Use the `release` skill for every release. The ordering, changelog consolidation
 
 ## API rules
 
-- Send `Authorization: Bearer {apiKey}` on authenticated calls.
-- Select pagination by response shape: `fetchAllPagesCursor` for sample and dataset keyset pagination, `fetchAllPages` for offset pagination, and no helper for flat search responses.
+- API keys and OAuth access tokens use Bearer authorization. `OAuthSessionManager` owns browser PKCE, secure token persistence, serialized refresh, and logout; `ApiClient` supplies OAuth headers and retries a 401 once, except an `insufficient_user_authentication` step-up challenge, which needs a fresh browser sign-in rather than a refresh. Bind sessions to their issuer and use the stable authentication ID for cache invalidation, never the rotating access token.
+- Select pagination by response shape: `fetchAllPagesCursor` for keyset collections (including samples, datasets, projects, instruments, join requests, and deletion requests), `fetchAllPages` for offset collections, and no pagination helper for intentionally bounded search results. Search endpoints return paginated envelopes even when only the first page is used.
 - Scientific metadata is not accepted in sample or dataset create/update DTOs. Create and edit flows require a structural request followed by a dedicated metadata request.
-- Metadata `POST` and `PATCH` return `ApiResult<JsonObject>`. On edit, use `diffMetadataWrite`: use `PATCH` for additions and replacements, or `POST ?overwrite=true` with the complete object when a key was deleted. On create, use a plain metadata `POST`.
+- Metadata `POST` and `PATCH` return `ApiResult<JsonObject>`. On edit, use `diffMetadataWrite`: use `PATCH` for additions and replacements, or `POST ?overwrite=true` with the complete object when a key was deleted at any depth, because `PATCH` merges nested objects. On create, use a plain metadata `POST`.
 - One-shot join-request mutations may call `apiClient.service` from the owning ViewModel when there is nothing to cache. Pending join-request counts belong in the repository because multiple screens consume them.
-- Project search and project detail are readable by any authenticated user. Lead details and scientific metadata may be absent for non-members, and that asymmetry supports discovery browsing.
-- Project Detail merges assigned resources with live `project_scope=shared` results by MFID. Keep assigned content as the synchronized and persisted source, and keep shared results as a non-persisted supplement.
+- Project search and project detail are readable by any authenticated user. Non-members get the lead as `owner` without email and no scientific metadata, and that asymmetry supports discovery browsing.
+- Project Detail browses `project_scope=all` through server-ordered cursor pages and facet groups. Synchronization persists only assigned resources. Keep fixed collection scope separate from editable filters, retain null facet buckets and server order, and pass sequence IDs into detail navigation. All-pages fetches belong to synchronization, not interactive resource browsing.
 - Service-account administration is shown only when `can_manage_service_accounts` is true. Create and key-rotation responses expose a secret once; keep it in memory, never log or persist it, and clear it when dismissed.
 - The app intentionally does not expose create-for-others even when `can_create_for_others` is true.
 - Use explicit `@SerialName` values for API fields whose wire names must remain stable.
@@ -115,6 +116,7 @@ Use the `release` skill for every release. The ordering, changelog consolidation
 - For a person already in context, use `userDisplayName()` for full-name text and `UserIdentityRow` for list rows. `UserIdentityRow` uses `compactUserDisplayName()` to abbreviate each given name, preserves the family name, and shows `@username` as supporting text. Both name formatters fall back to `@username`, then ORCID or unique ID.
 - Search result rows are name-first with `@username` as supporting text. `UserProfileScreen` remains username-primary.
 - Pass `user.uniqueId` as the ORCID to `UserAvatar` so its deterministic color remains stable.
+- User identity may be an MFID. Use `linkedOrcid()` for external ORCID links, preserving `uniqueId` for identity, navigation, and avatar colors.
 - Owner and member rows navigate to the in-app user profile, not directly to orcid.org.
 
 ## UI conventions

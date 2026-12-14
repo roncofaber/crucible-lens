@@ -44,3 +44,10 @@ fun toUtcQueryTimestamp(raw: String?): String? {
         .recoverCatching { LocalDateTime.parse(value).toInstant(TimeZone.UTC).toString() }
         .getOrElse { value }
 }
+
+fun parseIsoEpochMillis(raw: String?): Long? {
+    val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return runCatching { Instant.parse(value).toEpochMilliseconds() }
+        .recoverCatching { LocalDateTime.parse(value).toInstant(TimeZone.UTC).toEpochMilliseconds() }
+        .getOrNull()
+}

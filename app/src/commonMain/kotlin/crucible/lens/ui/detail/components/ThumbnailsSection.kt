@@ -73,12 +73,15 @@ internal fun ThumbnailsSection(
                 .padding(vertical = 8.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
         ) {
-            var imageState by remember { mutableStateOf<String?>(null) }
+            val thumbKey = thumbnail.id.takeIf { it >= 0 } ?: thumbnail.thumbnailB64.hashCode()
+            var imageState by remember(uuid, thumbKey) { mutableStateOf<String?>(null) }
 
-            var base64Data by remember(uuid, index) { mutableStateOf<ByteArray?>(null) }
-            LaunchedEffect(uuid, index) {
+            var base64Data by remember(uuid, thumbKey, thumbnail.thumbnailB64) { mutableStateOf<ByteArray?>(null) }
+            LaunchedEffect(uuid, thumbKey, thumbnail.thumbnailB64) {
                 base64Data = try {
                     withContext(Dispatchers.Default) { PlatformBase64.decode(thumbnail.thumbnailB64) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     imageState = "error: ${e.message ?: "Failed to decode image"}"
                     null
