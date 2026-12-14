@@ -2,9 +2,13 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-14
+
+Crucible Lens 0.9.0 moves to Crucible API 4 with secure browser sign-in, richer filtering and collection browsing, cross-device history and preferences, and administration tools for instruments and service accounts. Browser sign-in users sign in again once after updating.
+
 ### Added
 
-- Browser sign-in now supports PKCE, secure session storage, automatic refresh, and logout revocation on configured OAuth servers, with API-key fallback; on Android it opens in an Auth Tab that returns straight to the app, and actions that need a recent sign-in offer Sign in again
+- Browser sign-in now supports PKCE, secure session storage, automatic refresh, and logout revocation on configured OAuth servers, including staging, with API-key fallback; on Android it opens in an Auth Tab that returns straight to the app, actions that need a recent sign-in offer Sign in again, and a cancelled sign-in shows as cancelled
 - Search, project, and instrument filters now offer contextual facet counts, creation and modification ranges, visibility and ownership filters, missing-field filters, and dataset keyword/data type filters
 - Recent browsing history and pinned, archived, or hidden projects and instruments now synchronize across devices, with history removal and a recording toggle
 - Sample and dataset pages now offer multi-hop lineage exploration and deletion impact previews, with deletion review queues for eligible reviewers
@@ -21,12 +25,8 @@
 
 ### Fixed
 
-- Collection browsers retain filters, expanded groups, and loaded rows through navigation and refresh failures, while contextual suggestions refresh after edits and keep failed pages retryable
-- Create and edit forms retain fields across metadata and file selection and avoid duplicate records when retrying failed metadata saves
-- Account and management screens retain loaded content during partial refresh failures and reject stale responses or overlapping edits
-- API compatibility fixes cover pagination, join requests, identity links, owner/date filters, connection diagnostics, visibility edits, dataset instrument selection, and removing nested metadata fields
-- Service-account keys that never expire show as such instead of failing to load
-- Browser sign-in on the staging server uses the callback registered there instead of being refused, and cancelling sign-in shows as cancelled rather than as an error
+- Collection browsers, create and edit forms, and account screens keep their filters, fields, expanded groups, and loaded content through navigation, file selection, and refresh failures; contextual suggestions refresh after edits, retried metadata saves no longer create duplicates, and stale responses or overlapping edits are rejected
+- API compatibility fixes cover pagination, join requests, identity links, owner/date filters, connection diagnostics, visibility edits, dataset instrument selection, removing nested metadata fields, and service-account keys that never expire
 - Android backups exclude legacy credentials and WebView state; browser sign-in stores OAuth tokens only in secure device storage
 - iOS offline project data survives system cache cleanup, and sharing and image picking work over active sheets and on iPad
 
