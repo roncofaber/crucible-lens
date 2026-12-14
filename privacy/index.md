@@ -1,7 +1,7 @@
 # Privacy Policy for Crucible Lens
 
 **Effective:** August 11, 2026
-**Last updated:** August 27, 2026
+**Last updated:** December 14, 2026
 
 ## Who provides this app
 
@@ -21,29 +21,29 @@ Crucible Lens is a client application. It is a wrapper around the Crucible API, 
 
 ## Who this app is for
 
-Crucible Lens is intended for people who already hold, or can obtain, a Crucible API key. It is not a general-purpose consumer app and does not function without a valid Crucible account. It is a professional research tool and is not directed at children.
+Crucible Lens is intended for people who already hold, or can obtain, a Crucible account. It is not a general-purpose consumer app and does not function without one. It is a professional research tool and is not directed at children.
 
 ## What the app stores on your device
 
 All of the following is stored locally, in the app's own private storage, using standard platform mechanisms (Android DataStore, Android Keystore, and app-private files; iOS Keychain, `NSUserDefaults`, and app-private files). None of it is transmitted to the developer.
 
-- **Your Crucible API key.** Held only to authenticate your requests to the Crucible server. On Android it is encrypted with a non-exportable key held by Android Keystore. On iOS it is stored as a device-only Keychain item. If you sign in with ORCID, this is the key issued by Crucible at the end of that flow.
-- **Your Crucible profile**, as returned by the server: first name, last name, email, username, and ORCID iD. Used to display your identity within the app.
-- **App settings**: theme, accent color, server URLs, pinned and hidden items, sync selections, grouping and result-limit preferences.
-- **Recently viewed items**: a local list of samples, datasets, and projects you have opened, to facilitate navigation.
+- **Your Crucible sign-in credentials.** Either the API key you enter, or, if you sign in through your browser, the session issued by the Crucible server: an access token, a refresh token, the server address they belong to, your Crucible account identifier, and the time you last signed in. They are held only to authenticate your requests to the Crucible server and to confirm that a repeated sign-in is recent and belongs to the same account. On Android they are encrypted with a non-exportable key held by Android Keystore. On iOS they are stored as a device-only Keychain item.
+- **Your Crucible profile**, as returned by the server: first name, last name, email, username, Crucible account identifier, and ORCID iD where one is linked. Used to display your identity within the app.
+- **App settings**: theme, accent color, server URLs, pinned, archived, and hidden items, recent-resource recording preference, sync selections, grouping, and result-limit preferences. Presentation and connection settings remain local to your device, while pinned and archived projects, pinned and hidden instruments, and the recent-resource recording preference synchronize with your Crucible account on the server (`/account/preferences`).
+- **Recently viewed items**: a list of samples, datasets, projects, and instruments you have opened, stored locally and synchronized with your Crucible account on the server (`/account/recent-resources`) when recent-resource recording is enabled.
 - **Offline copies of synced projects.** For projects you select for offline access, the app stores project records and their sample and dataset information until you stop syncing the project, clear the cache, sign out, switch accounts, or uninstall the app.
 
 Other information the app displays about Crucible users, projects, samples, datasets, and instruments is held in memory only while the app is running and is discarded when it exits.
 
-**A note on device backups.** On Android, the app's stored data, including the encrypted API key, your profile, and offline project data, is excluded from cloud backup and from device-to-device transfer. On iOS, the API key uses device-only Keychain protection and does not migrate to another device, while app preferences and offline project data may be included in iCloud and computer backups. Those backups are governed by Apple's and Google's own privacy policies, not by this one.
+**A note on device backups.** On Android, the app's stored data, including the encrypted credentials, your profile, and offline project data, is excluded from cloud backup and from device-to-device transfer. On iOS, the credentials use device-only Keychain protection and does not migrate to another device, while app preferences and offline project data may be included in iCloud and computer backups. Those backups are governed by Apple's and Google's own privacy policies, not by this one.
 
 ## What the app sends, and to whom
 
 The app contacts only the following:
 
-- **The Crucible API server** (`crucible.lbl.gov` by default, or a server you configure yourself). Your API key is sent with each request as an `Authorization: Bearer` header. Anything you view, create, or edit in the app is exchanged with this server.
+- **The Crucible API server** (`crucible.lbl.gov` by default, or a server you configure yourself). Your API key or access token is sent with each request as an `Authorization: Bearer` header. When you sign out, the app asks this server to revoke a browser sign-in session. Anything you view, create, or edit in the app is exchanged with this server.
 - **Google Cloud Storage**, when you upload a file or photo to a dataset. The Crucible server issues a temporary, direct upload link, and the app sends the file contents to that link. This is infrastructure of the Crucible platform, chosen by Crucible and not by the app.
-- **ORCID**, if you use ORCID sign-in (see below).
+- **The sign-in services offered by the Crucible server**, such as ORCID, if you sign in through your browser (see below).
 - **The Crucible Web interface**, only when you explicitly choose to open an item in your browser. This hands the generated link to your browser.
 
 Communication with remote servers uses HTTPS. The app does not permit unencrypted connections to remote hosts.
@@ -55,9 +55,9 @@ Communication with remote servers uses HTTPS. The app does not permit unencrypte
 - **Camera.** Used solely to scan QR codes on Crucible sample and dataset labels. Camera frames are decoded on the device and are not saved or transmitted. The app does not record audio.
 - **Photos and files.** Used only when you choose to attach a file to a dataset, whether by taking a photo, picking one from your library, or selecting a file. The app accesses only the specific item you select, and uploads it only when you confirm. It does not scan, index, or browse your library.
 
-## ORCID sign-in
+## Browser sign-in
 
-Choosing ORCID sign-in opens ORCID's own login page inside the app. You enter your ORCID credentials on ORCID's page. The app does not read, store, or transmit your ORCID username or password, and does not retain ORCID session cookies. After you log in, the app reads the resulting page only to extract the Crucible API key that the Crucible server issues at the end of the flow, and discards the page content immediately afterward.
+Choosing to sign in with your browser opens the Crucible server's sign-in page in a browser tab supplied by your device's browser, not inside the app. From there you may sign in with a password or continue to a sign-in service that the Crucible operator has enabled, such as ORCID. You enter your credentials only on those pages, in the browser. The app does not see, store, or transmit your password or any sign-in service credentials, and it cannot read the browser's cookies. When you finish, the browser returns a one-time code to the app, which the app exchanges with the Crucible server for the session described above, using the standard OAuth 2.0 method for mobile apps. Some actions, such as creating a service account, ask you to sign in again; the app then checks that the new sign-in is recent and belongs to the same account before continuing.
 
 ## Information about other Crucible users
 
@@ -73,19 +73,19 @@ The app displays names, usernames, and ORCID iDs of project leads, members, owne
 
 ## Using a custom server
 
-The app lets you point it at a Crucible API server other than the default. **If you do, your API key and everything you view or submit go to that server instead.** The developer has no control over, and accepts no responsibility for, a server you configure yourself. Only change this setting if you know and trust the operator of the server you are pointing at.
+The app lets you point it at a Crucible API server other than the default. **If you do, your credentials and everything you view or submit go to that server instead, and browser sign-in uses that server's sign-in page.** The developer has no control over, and accepts no responsibility for, a server you configure yourself. Only change this setting if you know and trust the operator of the server you are pointing at.
 
 ## Deleting your data
 
-- **Signing out** clears your stored API key from the device.
+- **Signing out** clears your stored API key or sign-in session from the device, and asks the Crucible server to revoke a browser sign-in session.
 - **Clearing the app's storage** through your device's system settings removes all locally stored data, including settings, history, and the project cache.
-- **Uninstalling the app** removes app preferences, history, and cached files. On iOS, Keychain items can remain after uninstall, so sign out before uninstalling if you want to ensure the stored API key is removed.
+- **Uninstalling the app** removes app preferences, history, and cached files. On iOS, Keychain items can remain after uninstall, so sign out before uninstalling if you want to ensure the stored credentials are removed.
 
-Deleting data locally does not delete anything held by the Crucible server. For that, contact the Crucible platform administrators.
+Removing individual items or clearing History inside the app also deletes those recent-resource entries from your Crucible account on the server (`/account/recent-resources`). Deleting data locally on your device (signing out, clearing app storage, or uninstalling) does not delete other data held by the Crucible server. For that, contact the Crucible platform administrators.
 
 ## Security
 
-Data the app stores is kept in the app's private storage area, which the operating system isolates from other apps. The API key additionally uses Android Keystore-backed encryption or the iOS Keychain. Connections to remote servers use HTTPS. No system is perfectly secure, and the developer cannot guarantee the security of data once it has been transmitted to the Crucible server, or of data held on a device you control. If you believe your Crucible API key has been exposed, revoke and regenerate it through Crucible.
+Data the app stores is kept in the app's private storage area, which the operating system isolates from other apps. Credentials additionally use Android Keystore-backed encryption or the iOS Keychain. Connections to remote servers use HTTPS. No system is perfectly secure, and the developer cannot guarantee the security of data once it has been transmitted to the Crucible server, or of data held on a device you control. If you believe your Crucible API key or sign-in session has been exposed, revoke it through Crucible and sign in again.
 
 If you discover a security or privacy problem in the app, please report it using the contact below.
 
