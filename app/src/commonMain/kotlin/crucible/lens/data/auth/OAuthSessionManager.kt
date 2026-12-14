@@ -184,19 +184,6 @@ class OAuthSessionManager(
         }
     }
 
-    suspend fun useApiKey(key: String) {
-        cancelLogin()
-        sessionGeneration.value += 1
-        blockedSessionId = prefs.oauthSession.value?.sessionId
-        val previous = tokenMutex.withLock {
-            val value = prefs.oauthSession.value
-            prefs.deactivateAccount()
-            prefs.saveApiKey(key)
-            value
-        }
-        previous?.let { oauth.revoke(it) }
-    }
-
     private fun loginError(error: Exception): String = when (error) {
         is OAuthFailure, is IllegalArgumentException -> error.message ?: "Could not sign in. Please try again."
         else -> "Could not complete sign-in or save the session securely. Please try again."

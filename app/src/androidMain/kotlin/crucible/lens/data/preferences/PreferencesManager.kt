@@ -249,15 +249,6 @@ class PreferencesManager(
     override val preferencesEtag: StateFlow<String?> = accountState.map { it.second.preferencesEtag }
         .stateIn(scope, SharingStarted.Eagerly, null)
 
-    override suspend fun saveApiKey(key: String) {
-        credentialManager.save(key)
-        context.dataStore.edit { preferences ->
-            preferences.remove(API_KEY)
-        }
-        _oauthSession.value = null
-        _apiKey.value = key.takeIf { it.isNotBlank() }
-    }
-
     override suspend fun saveOAuthSession(session: crucible.lens.data.auth.OAuthSession) {
         credentialManager.save(encodeCredentials(session))
         context.dataStore.edit { it.remove(API_KEY) }

@@ -722,7 +722,7 @@ private fun HelpDialog(onDismiss: () -> Unit, onSettings: () -> Unit) {
                     "Opens the resource in Crucible Web for full data management.")
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Need to configure your API key? ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Not signed in yet? ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Go to Settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable(onClick = onSettings))
                 }
             }

@@ -18,7 +18,7 @@ import crucible.lens.ui.common.LoadingContent
 /**
  * One-time, mandatory-but-skippable prompt shown (via `NavGraph`'s top-level gate) whenever the
  * signed-in user's profile is missing a username or email - regardless of whether they signed in
- * via ORCID or a pasted API key, and regardless of whether the account is brand new or has been
+ * through ORCID or another sign-in method, and regardless of whether the account is brand new or has been
  * incomplete for a while. Reuses [AccountViewModel] wholesale (same edit state, same debounced
  * username check, same save call as [AccountScreen]'s own edit mode) rather than a second
  * profile-editing ViewModel. No back button - the only ways out are Save or "Skip for now".

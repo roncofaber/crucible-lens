@@ -141,7 +141,7 @@ fun NavGraph(
     val activeAccountId by prefs.activeAccountId.collectAsStateWithLifecycle()
     val storedApiBaseUrl by prefs.apiBaseUrl.collectAsStateWithLifecycle()
     val apiBaseUrl = migrateOfficialApiBaseUrl(storedApiBaseUrl)
-    val apiKey = oauthSession?.takeIf { it.apiBaseUrl == apiBaseUrl.trimEnd('/') }?.sessionId ?: storedApiKey
+    val apiKey = oauthSession?.takeIf { it.apiBaseUrl == apiBaseUrl.trimEnd('/') }?.sessionId
     val isApiUrlMigrationPending = apiBaseUrl != storedApiBaseUrl
     val graphExplorerUrl by prefs.graphExplorerUrl.collectAsStateWithLifecycle()
     val themeMode by prefs.themeMode.collectAsStateWithLifecycle()
@@ -169,7 +169,6 @@ fun NavGraph(
     val userOrcid = userProfile?.uniqueId
 
     SideEffect {
-        apiClient.setApiKey(storedApiKey.orEmpty())
         apiClient.setBaseUrl(apiBaseUrl)
         repository.activateCacheScope(activeAccountId)
         dataSyncManager.activateCacheScope(activeAccountId)
@@ -189,6 +188,15 @@ fun NavGraph(
         val sessionUrl = oauthSession?.apiBaseUrl ?: return@LaunchedEffect
         if (sessionUrl + "/" in AppPreferences.RETIRED_API_BASE_URLS) {
             sessions.signOut(revokeAt = migrateOfficialApiBaseUrl(sessionUrl))
+        }
+    }
+
+    // Lens accepts only browser sign-in sessions; a key saved by an earlier version ends that sign-in.
+    LaunchedEffect(storedApiKey) {
+        if (!storedApiKey.isNullOrBlank()) {
+            sessions.signOut()
+            repository.invalidateAll()
+            showToast(platformCtx, "Sign in with your browser to continue. API keys are no longer accepted.")
         }
     }
 
@@ -291,9 +299,7 @@ fun NavGraph(
         }
     }
 
-    // Applies regardless of which screen is currently showing (deep links included) and
-    // regardless of sign-in path (browser or a pasted API key) - both funnel into this
-    // same userProfile flow. Re-fires only when apiKey/userProfile actually change, so "Skip for
+    // Applies regardless of which screen is currently showing (deep links included). Re-fires only when apiKey/userProfile actually change, so "Skip for
     // now" (which sets the flag before popping back) doesn't get immediately re-triggered by
     // recomposition; it's only re-evaluated on the next real profile change, e.g. next launch.
     LaunchedEffect(apiKey, userProfile) {
@@ -963,7 +969,7 @@ fun NavGraph(
                                 ) {
                                     ErrorHint("• Invalid or incorrect MFID")
                                     ErrorHint("• Network connection issues")
-                                    ErrorHint("• API key not configured")
+                                    ErrorHint("• Not signed in")
                                     ErrorHint("• Resource not found in system")
                                 }
 

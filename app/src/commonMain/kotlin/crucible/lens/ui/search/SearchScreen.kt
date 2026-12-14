@@ -305,10 +305,10 @@ fun SearchScreen(
                     Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                         when {
                             apiKey.isNullOrBlank() -> EmptyListCard(
-                                resourceName = "API key",
+                                resourceName = "sign-in",
                                 defaultIcon = AppIcons.Key,
                                 isFiltered = false,
-                                emptyMessage = "Configure your API key in Settings to search"
+                                emptyMessage = "Sign in from Settings to search"
                             )
                             query.isBlank() && !filtersActive -> EmptyListCard(
                                 resourceName = "results",

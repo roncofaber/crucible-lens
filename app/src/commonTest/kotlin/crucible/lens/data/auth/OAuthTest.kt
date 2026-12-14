@@ -323,11 +323,11 @@ class OAuthTest {
     }
 
     @Test
-    fun serverWithoutDiscoveryOffersApiKeyFallback() = runTest {
+    fun serverWithoutDiscoveryReportsBrowserSignInUnavailable() = runTest {
         val prefs = FakePhase2AppPreferences()
         val sessions = OAuthSessionManager(prefs, OAuthClient(MockEngine { respond("", HttpStatusCode.NotFound) }))
         sessions.startLogin()
-        assertTrue(assertIs<BrowserLoginState.Error>(sessions.loginState.value).message.contains("API key"))
+        assertEquals("Browser sign-in is unavailable on this server.", assertIs<BrowserLoginState.Error>(sessions.loginState.value).message)
         assertNull(prefs.oauthSession.value)
     }
 

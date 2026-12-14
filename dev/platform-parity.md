@@ -44,7 +44,7 @@ The iOS entry point is `iosMain/App.kt`, reached via `MainViewController.kt` →
 | Feature | Android | iOS |
 |---|---|---|
 | Preferences persistence | DataStore (reactive, file-backed) | NSUserDefaults via `multiplatform-settings` |
-| API key and OAuth token storage | AES-GCM ciphertext in DataStore with a key held by Android Keystore | Device-only Keychain item |
+| OAuth token storage | AES-GCM ciphertext in DataStore with a key held by Android Keystore | Device-only Keychain item |
 | Offline project storage | Atomic app-private JSON file | Atomic app-private Library file |
 | Connectivity monitoring | `ConnectivityManager.NetworkCallback` | Network framework path updates through `NWPathMonitor` |
 | Crucible and OAuth callback links | Verified App Links received by `MainActivity`; sign-in prefers an AndroidX Auth Tab result | Universal Links received by SwiftUI `onContinueUserActivity` and `onOpenURL` |
@@ -68,7 +68,7 @@ Android backup and device-transfer rules exclude legacy credential preferences a
 ## Known gaps on iOS
 
 1. **Splash screen** - add via Xcode (`LaunchScreen.storyboard` or the `UILaunchScreen` Info.plist key).
-2. **Browser sign-in is deferred.** iOS opens the sign-in page in Safari and relies on a Universal Link to return, but neither official host serves `apple-app-site-association`, so the callback never reaches the app; API-key sign-in works. To finish it: serve the association file on both hosts (see [iOS Universal Links](#ios-universal-links)), set `DEVELOPMENT_TEAM` and enable Associated Domains for `crucible.lens`, and replace `openSignInPage`'s `openUrl` actual with `ASWebAuthenticationSession` using `Callback.https(host:path:)` (iOS 17.4 or later); that callback needs the `webcredentials` associated-domain service for the host and its association file, and is reported not to work in the Simulator. Then run a sign-in and a "Sign in again" step-up on a device.
+2. **Browser sign-in is deferred.** iOS opens the sign-in page in Safari and relies on a Universal Link to return, but neither official host serves `apple-app-site-association`, so the callback never reaches the app. With API-key sign-in removed, iOS users cannot sign in until this is finished. To finish it: serve the association file on both hosts (see [iOS Universal Links](#ios-universal-links)), set `DEVELOPMENT_TEAM` and enable Associated Domains for `crucible.lens`, and replace `openSignInPage`'s `openUrl` actual with `ASWebAuthenticationSession` using `Callback.https(host:path:)` (iOS 17.4 or later); that callback needs the `webcredentials` associated-domain service for the host and its association file, and is reported not to work in the Simulator. Then run a sign-in and a "Sign in again" step-up on a device.
 
 The app ships on Android only today, so this does not block the current distribution.
 
@@ -90,7 +90,7 @@ Add this entry to the server's `CRUCIBLE_AUTH_CLIENTS` JSON array while preservi
 
 The server must expose `{apiBase}/.well-known/oauth-authorization-server` with the configured issuer, authorization/token/revocation endpoints, S256, token authentication method `none`, and authorization-response issuer support. Configure the server's public URL and identity providers according to upstream [authentication operations](https://github.com/MolecularFoundryCrucible/crucible-api/blob/main/docs/sign_in_operations.md). Upstream rejects using `CRUCIBLE_AUTH_CLIENTS` alongside legacy `HUB_AUTH_ENABLED`; migrate existing Hub registration into the same client list when necessary.
 
-The public-client contract was checked against crucible-api 4.3.2 and 4.4.0 and nano-crucible 4.0.1. On 2026-12-14, discovery returned HTTP 200 on both official hosts, and `/oauth/authorize` accepted `crucible-lens` on production with the production callback and on staging with the staging callback. Both hosts served `assetlinks.json` for `gov.lbl.crucible` and the callback page, and neither served `apple-app-site-association`. A live browser round trip still requires deployment verification; API-key login remains available.
+The public-client contract was checked against crucible-api 4.3.2 and 4.4.0 and nano-crucible 4.0.1. On 2026-12-14, discovery returned HTTP 200 on both official hosts, and `/oauth/authorize` accepted `crucible-lens` on production with the production callback and on staging with the staging callback. Both hosts served `assetlinks.json` for `gov.lbl.crucible` and the callback page, and neither served `apple-app-site-association`. A live browser round trip still requires deployment verification.
 
 ### Android App Links
 

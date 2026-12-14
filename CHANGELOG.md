@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Sign-in now uses browser sign-in only: API keys are no longer accepted, and anyone signed in with a key is signed out and asked to sign in with the browser; on iOS, sign-in is unavailable until iOS browser sign-in ships
+
 ## [0.9.0] - 2026-12-14
 
 Crucible Lens 0.9.0 moves to Crucible API 4 with secure browser sign-in, richer filtering and collection browsing, cross-device history and preferences, and administration tools for instruments and service accounts. Browser sign-in users sign in again once after updating.
