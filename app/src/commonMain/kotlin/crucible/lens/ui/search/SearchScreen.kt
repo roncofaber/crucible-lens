@@ -170,8 +170,8 @@ fun SearchScreen(
     val visibleDatasetResults = if (selectedCategory == null || selectedCategory == SearchResultCategory.Datasets) datasetResults else emptyList()
     fun openResult(result: ResourceSearchResult, results: List<ResourceSearchResult>, kind: ResourceKind) {
         val items = results.map { item ->
-            if (kind == ResourceKind.Sample) Sample(uniqueId = item.uniqueId, sampleName = item.name, projectId = item.projectId)
-            else Dataset(uniqueId = item.uniqueId, datasetName = item.name, projectId = item.projectId)
+            if (kind == ResourceKind.Sample) Sample(uniqueId = item.uniqueId, sampleName = item.name)
+            else Dataset(uniqueId = item.uniqueId, datasetName = item.name)
         }
         onCollectionResourceClick(result.uniqueId, sequences.start(ResourceSequence(CollectionSpec(kind), ResourcePage(items), fixedResults = true)))
     }

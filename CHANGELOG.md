@@ -4,15 +4,16 @@
 
 ### Added
 
-- Browser sign-in now supports PKCE, secure session storage, automatic refresh, and logout revocation on configured OAuth servers, with API-key fallback
+- Browser sign-in now supports PKCE, secure session storage, automatic refresh, and logout revocation on configured OAuth servers, with API-key fallback; on Android it opens in an Auth Tab that returns straight to the app, and actions that need a recent sign-in offer Sign in again
 - Search, project, and instrument filters now offer contextual facet counts, creation and modification ranges, visibility and ownership filters, missing-field filters, and dataset keyword/data type filters
 - Recent browsing history and pinned, archived, or hidden projects and instruments now synchronize across devices, with history removal and a recording toggle
 - Sample and dataset pages now offer multi-hop lineage exploration and deletion impact previews, with deletion review queues for eligible reviewers
-- Instrument browsing now offers ownership and maintenance filters, role visibility, and user/project membership management
+- Instrument browsing now offers ownership and maintenance filters, role visibility, and membership management for people as viewers, editors, or admins
 - Eligible administrators can manage service accounts and one-time keys, inspect API-key activity, and enable session-scoped Elevated Admin Mode
 
 ### Changed
 
+- Lens now uses Crucible API 4 at `/api/v4`; saved official server addresses update automatically, and browser sign-in users sign in again once
 - Dataset file uploads now transfer signed parts in parallel and resume interrupted sessions without re-uploading completed parts
 - Project, instrument, and filtered search collections use server ordering and facet groups that load on expansion; project browsing includes assigned and shared resources with offline snapshots available
 - Create and management actions follow account permissions, including dataset instrument reassignment, thumbnail editing, and service-account role limits
@@ -23,7 +24,9 @@
 - Collection browsers retain filters, expanded groups, and loaded rows through navigation and refresh failures, while contextual suggestions refresh after edits and keep failed pages retryable
 - Create and edit forms retain fields across metadata and file selection and avoid duplicate records when retrying failed metadata saves
 - Account and management screens retain loaded content during partial refresh failures and reject stale responses or overlapping edits
-- API compatibility fixes cover pagination, join requests, identity links, owner/date filters, and connection diagnostics
+- API compatibility fixes cover pagination, join requests, identity links, owner/date filters, connection diagnostics, visibility edits, dataset instrument selection, and removing nested metadata fields
+- Service-account keys that never expire show as such instead of failing to load
+- Browser sign-in works on the staging server, and cancelling sign-in shows as cancelled rather than as an error
 - Android backups exclude legacy credentials and WebView state; browser sign-in stores OAuth tokens only in secure device storage
 - iOS offline project data survives system cache cleanup, and sharing and image picking work over active sheets and on iPad
 

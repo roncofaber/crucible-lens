@@ -47,6 +47,7 @@ fun AccessPrincipalType.displayLabel(): String = when (this) {
     AccessPrincipalType.ServiceAccount -> "Service account"
     AccessPrincipalType.Project -> "Project"
     AccessPrincipalType.Instrument -> "Instrument"
+    AccessPrincipalType.InstrumentMembers -> "Instrument members"
     AccessPrincipalType.Public -> "Public"
     AccessPrincipalType.System -> "System"
     AccessPrincipalType.Unknown -> "Unknown"
@@ -57,7 +58,7 @@ private fun accessPrincipalSortOrder(type: AccessPrincipalType): Int = when (typ
     AccessPrincipalType.User -> 1
     AccessPrincipalType.ServiceAccount -> 2
     AccessPrincipalType.Project -> 3
-    AccessPrincipalType.Instrument -> 4
+    AccessPrincipalType.Instrument, AccessPrincipalType.InstrumentMembers -> 4
     AccessPrincipalType.System -> 5
     AccessPrincipalType.Unknown -> 6
 }

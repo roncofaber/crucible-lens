@@ -2,6 +2,7 @@ package crucible.lens.data.repository
 
 import crucible.lens.data.api.ApiClient
 import crucible.lens.data.api.ApiResult
+import crucible.lens.data.api.CrucibleApiService
 import crucible.lens.data.api.DatasetCollectionQuery
 import crucible.lens.data.api.CollectionFacet
 import crucible.lens.data.api.CollectionSpec
@@ -12,6 +13,7 @@ import crucible.lens.data.cache.CacheEpoch
 import crucible.lens.data.cache.ObservableCache
 import crucible.lens.data.cache.ProjectCacheOwner
 import crucible.lens.data.model.AccessGrant
+import crucible.lens.data.model.AccessGroupMember
 import crucible.lens.data.model.AccessPrincipalKind
 import crucible.lens.data.model.AccessPrincipalType
 import crucible.lens.data.model.AccountPreferencesEnvelope
@@ -279,17 +281,6 @@ class CrucibleRepository(
                         .sortedWith(accessGrantComparator)
                 )
                 invalidateCollections(resourceKind(resourceMfid), epoch)
-                instrumentObservableCache.peek(resourceMfid)?.let { inst ->
-                    val currentMembers = inst.members.orEmpty()
-                    instrumentObservableCache.put(
-                        resourceMfid,
-                        inst.copy(
-                            members = (currentMembers.filterNot { it.principalId == result.data.principalId } + result.data)
-                                .sortedWith(accessGrantComparator)
-                        )
-                    )
-                    instrumentsObservableCache.invalidateAll()
-                }
             }
         }
     }
@@ -303,14 +294,19 @@ class CrucibleRepository(
                 val current = resourceAccessObservableCache.peek(resourceMfid).orEmpty()
                 resourceAccessObservableCache.put(resourceMfid, current.filterNot { it.principalId == grant.principalId })
                 invalidateCollections(resourceKind(resourceMfid), epoch)
-                instrumentObservableCache.peek(resourceMfid)?.let { inst ->
-                    val currentMembers = inst.members.orEmpty()
-                    instrumentObservableCache.put(
-                        resourceMfid,
-                        inst.copy(members = currentMembers.filterNot { it.principalId == grant.principalId })
-                    )
-                    instrumentsObservableCache.invalidateAll()
-                }
+            }
+        }
+    }
+
+    suspend fun changeInstrumentMember(
+        instrumentMfid: String,
+        change: suspend CrucibleApiService.() -> ApiResult<List<AccessGroupMember>>
+    ): ApiResult<List<AccessGroupMember>> {
+        val epoch = cacheEpoch.capture()
+        return api.change().also { result ->
+            if (result is ApiResult.Success && cacheEpoch.isCurrent(epoch)) {
+                instrumentObservableCache.peek(instrumentMfid)?.let { instrumentObservableCache.put(instrumentMfid, it.copy(members = result.data)) }
+                instrumentsObservableCache.invalidateAll()
             }
         }
     }
@@ -805,6 +801,7 @@ class CrucibleRepository(
     fun cacheInstrumentDetail(instrument: Instrument) {
         val existing = instrumentObservableCache.peek(instrument.uniqueId)
         val merged = instrument.copy(
+            owner = instrument.owner ?: existing?.owner,
             role = instrument.role ?: existing?.role,
             members = instrument.members ?: existing?.members
         )
@@ -1329,33 +1326,19 @@ private fun Map<String, CachedProjectContent>.findResource(uuid: String): Crucib
     return null
 }
 
+// Create and update responses omit the expanded owner; ownership changes only through transfer.
 private fun preserveResourceDetailFields(existing: CrucibleResource?, incoming: CrucibleResource): CrucibleResource = when {
     existing is Sample && incoming is Sample -> incoming.copy(
         scientificMetadata = incoming.scientificMetadata ?: existing.scientificMetadata,
-        datasets = incoming.datasets ?: existing.datasets,
         links = incoming.links ?: existing.links,
         deletionRequest = incoming.deletionRequest ?: existing.deletionRequest,
-        owner = incoming.owner ?: existing.owner?.takeIf {
-            incoming.ownerOrcid != null && (incoming.ownerOrcid == existing.ownerOrcid || incoming.ownerOrcid == it.uniqueId)
-        },
-        project = incoming.project ?: existing.project?.takeIf {
-            incoming.projectId != null && (incoming.projectId == existing.projectId || incoming.projectId == it.projectId || incoming.projectId == it.uniqueId)
-        }
+        owner = incoming.owner ?: existing.owner
     )
     existing is Dataset && incoming is Dataset -> incoming.copy(
         scientificMetadata = incoming.scientificMetadata ?: existing.scientificMetadata,
         links = incoming.links ?: existing.links,
         deletionRequest = incoming.deletionRequest ?: existing.deletionRequest,
-        owner = incoming.owner ?: existing.owner?.takeIf {
-            incoming.ownerOrcid != null && (incoming.ownerOrcid == existing.ownerOrcid || incoming.ownerOrcid == it.uniqueId)
-        },
-        instrument = incoming.instrument ?: existing.instrument?.takeIf {
-            (incoming.instrumentId != null && (incoming.instrumentId == existing.instrumentId || incoming.instrumentId == it.instrumentId || incoming.instrumentId == it.uniqueId)) ||
-                (incoming.instrumentId == null && incoming.instrumentName != null && incoming.instrumentName == it.instrumentName)
-        },
-        project = incoming.project ?: existing.project?.takeIf {
-            incoming.projectId != null && (incoming.projectId == existing.projectId || incoming.projectId == it.projectId || incoming.projectId == it.uniqueId)
-        }
+        owner = incoming.owner ?: existing.owner
     )
     else -> incoming
 }

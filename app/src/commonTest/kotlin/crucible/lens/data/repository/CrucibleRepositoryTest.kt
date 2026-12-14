@@ -6,6 +6,7 @@ import crucible.lens.data.model.Dataset
 import crucible.lens.data.model.JoinRequest
 import crucible.lens.data.model.Project
 import crucible.lens.data.model.ResourceLink
+import crucible.lens.data.model.ProjectReference
 import crucible.lens.data.model.Sample
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -105,8 +106,8 @@ class CrucibleRepositoryTest {
     @Test
     fun persistedProjectDataSeedsOfflineListsAndResources() {
         val repository = CrucibleRepository(ApiClient())
-        val sample = Sample(uniqueId = "sample-1", projectId = "project-1")
-        val dataset = Dataset(uniqueId = "dataset-1", projectId = "project-1")
+        val sample = Sample(uniqueId = "sample-1", project = ProjectReference("mfid-" + "project-1", "project-1"))
+        val dataset = Dataset(uniqueId = "dataset-1", project = ProjectReference("mfid-" + "project-1", "project-1"))
 
         repository.seedPersistedProjectData(
             CachedProjectContent("mfid-project-1", "project-1", listOf(sample), listOf(dataset), cachedAt = 1234L)
@@ -135,8 +136,8 @@ class CrucibleRepositoryTest {
             CachedProjectContent(
                 projectMfid = "mfid-project-1",
                 projectSlug = "project-1",
-                samples = listOf(Sample(uniqueId = "sample-1", sampleName = "Summary", projectId = "project-1")) +
-                    (2..100).map { Sample(uniqueId = "sample-$it", projectId = "project-1") },
+                samples = listOf(Sample(uniqueId = "sample-1", sampleName = "Summary", project = ProjectReference("mfid-" + "project-1", "project-1"))) +
+                    (2..100).map { Sample(uniqueId = "sample-$it", project = ProjectReference("mfid-" + "project-1", "project-1")) },
                 datasets = emptyList(),
                 cachedAt = 1234L
             )
@@ -163,7 +164,7 @@ class CrucibleRepositoryTest {
     }
 
     @Test
-    fun resourceMutationResponseClearsStaleNestedObjectsWhenIdsChange() {
+    fun resourceMutationResponseKeepsOwnerAndTakesNewAssignments() {
         val repository = CrucibleRepository(ApiClient())
         val oldOwner = crucible.lens.data.model.User(uniqueId = "0000-0001", username = "old-owner")
         val oldProject = crucible.lens.data.model.ProjectReference(uniqueId = "mfid-proj-1", projectId = "proj-1", title = "Project 1")
@@ -177,11 +178,8 @@ class CrucibleRepositoryTest {
             Dataset(
                 uniqueId = "dataset-1",
                 datasetName = "Before",
-                ownerOrcid = "0000-0001",
                 owner = oldOwner,
-                projectId = "proj-1",
                 project = oldProject,
-                instrumentId = "inst-1",
                 instrument = oldInstrument
             )
         )
@@ -191,17 +189,14 @@ class CrucibleRepositoryTest {
             Dataset(
                 uniqueId = "dataset-1",
                 datasetName = "After",
-                ownerOrcid = "0000-0002",
                 owner = null,
-                projectId = "proj-2",
                 project = null,
-                instrumentId = "inst-2",
                 instrument = null
             )
         )
 
         val updated = repository.getCachedResource("dataset-1") as Dataset
-        assertNull(updated.owner)
+        assertEquals(oldOwner, updated.owner)
         assertNull(updated.project)
         assertNull(updated.instrument)
     }

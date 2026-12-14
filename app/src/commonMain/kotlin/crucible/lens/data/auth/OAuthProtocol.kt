@@ -9,6 +9,12 @@ import kotlin.io.encoding.Base64
 
 const val OAUTH_CLIENT_ID = "crucible-lens"
 const val OAUTH_REDIRECT_URI = "https://crucible.lbl.gov/lens/oauth/callback"
+private const val OAUTH_CALLBACK_PATH = "/lens/oauth/callback"
+private val OAUTH_CALLBACK_HOSTS = setOf("crucible.lbl.gov", "staging.crucible.lbl.gov")
+
+// Each official server registers the callback on its own host; other servers register production's.
+internal fun oauthRedirectUri(issuer: String): String =
+    Url(issuer).host.takeIf { it in OAUTH_CALLBACK_HOSTS }?.let { "https://$it$OAUTH_CALLBACK_PATH" } ?: OAUTH_REDIRECT_URI
 
 @Serializable
 class OAuthSession(
@@ -16,9 +22,16 @@ class OAuthSession(
     val apiBaseUrl: String,
     val accessToken: String,
     val refreshToken: String,
-    val expiresAt: Long
+    val expiresAt: Long,
+    val userUniqueId: String? = null,
+    val authTime: Long? = null
 ) {
     fun isFresh(now: Long): Boolean = now < expiresAt - 60_000
+
+    internal fun rebound(sessionId: String = this.sessionId, apiBaseUrl: String = this.apiBaseUrl) =
+        OAuthSession(sessionId, apiBaseUrl, accessToken, refreshToken, expiresAt, userUniqueId, authTime)
+
+    internal fun movedTo(apiBaseUrl: String) = rebound(apiBaseUrl = apiBaseUrl)
 }
 
 @Serializable
@@ -48,19 +61,32 @@ internal class PendingOAuthLogin(
     val metadata: OAuthMetadata,
     val verifier: String,
     val state: String,
-    val startedAt: Long
+    val startedAt: Long,
+    val stepUpUser: String? = null
 ) {
+    val redirectUri: String = oauthRedirectUri(metadata.issuer)
+
     fun authorizationUrl(): String = URLBuilder(metadata.authorizationEndpoint).apply {
         parameters.append("response_type", "code")
         parameters.append("client_id", OAUTH_CLIENT_ID)
-        parameters.append("redirect_uri", OAUTH_REDIRECT_URI)
+        parameters.append("redirect_uri", redirectUri)
         parameters.append("state", state)
         parameters.append("code_challenge", pkceChallenge(verifier))
         parameters.append("code_challenge_method", "S256")
+        if (stepUpUser != null) {
+            parameters.append("max_age", "0")
+            parameters.append("required_user", stepUpUser)
+        }
     }.buildString()
 
+    fun verifyStepUp(tokens: OAuthSession) {
+        val user = stepUpUser ?: return
+        require(tokens.userUniqueId == user) { "You signed in with a different account. Sign in again with your own account." }
+        require((tokens.authTime ?: 0) * 1000 >= startedAt - 30_000) { "The sign-in was not recent. Please try again." }
+    }
+
     fun codeFromCallback(callback: String, now: Long): String {
-        require(isOAuthCallback(callback)) { "Unexpected sign-in callback." }
+        require(isOAuthCallback(callback, redirectUri)) { "Unexpected sign-in callback." }
         require(now - startedAt in 0..600_000) { "Sign-in expired. Please try again." }
         val url = Url(callback)
         require(url.fragment.isEmpty()) { "Unexpected sign-in callback." }
@@ -70,14 +96,18 @@ internal class PendingOAuthLogin(
         require(url.parameters["state"] == state && url.parameters["iss"] == metadata.issuer) {
             "The sign-in response did not match this request. Please try again."
         }
-        require(url.parameters["error"] == null) { "Sign-in was declined or could not be completed. Please try again." }
+        require(url.parameters["error"] != "access_denied") { "Sign-in was cancelled." }
+        require(url.parameters["error"] == null) { "Sign-in could not be completed. Please try again." }
         return requireNotNull(url.parameters["code"]?.takeIf { it.isNotBlank() }) { "The sign-in response has no code." }
     }
 }
 
-fun isOAuthCallback(value: String): Boolean = runCatching {
+fun isOAuthCallback(value: String): Boolean =
+    OAUTH_CALLBACK_HOSTS.any { isOAuthCallback(value, "https://$it$OAUTH_CALLBACK_PATH") }
+
+private fun isOAuthCallback(value: String, redirectUri: String): Boolean = runCatching {
     val url = Url(value)
-    val expected = Url(OAUTH_REDIRECT_URI)
+    val expected = Url(redirectUri)
     url.protocol == expected.protocol && url.host == expected.host && url.port == expected.port &&
         url.encodedPath == expected.encodedPath && url.user.isNullOrEmpty() && url.password.isNullOrEmpty()
 }.getOrDefault(false)

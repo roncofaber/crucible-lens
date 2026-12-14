@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source_value="${1:-https://crucible.lbl.gov/testapi-staging/openapi.json}"
+source_value="${1:-https://staging.crucible.lbl.gov/api/v4/openapi.json}"
 contract_file="$source_value"
 temporary_file=""
 
@@ -13,9 +13,23 @@ if [[ "$source_value" == http://* || "$source_value" == https://* ]]; then
 fi
 
 jq -e '
-    (.info.version | test("^3\\.")) and
-    (.paths["/samples"].get.parameters | any(.name == "owner_id" and ((.deprecated // false) == false))) and
-    ((.paths["/samples"].get.parameters | any(.name == "owner_orcid")) == false or (.paths["/samples"].get.parameters | any(.name == "owner_orcid" and .deprecated == true))) and
+    (.info.version | test("^4\\.")) and
+    ([.paths["/samples"].get, .paths["/datasets"].get, .paths["/samples/facets"].get, .paths["/datasets/facets"].get] |
+        all(.parameters | any(.name == "owner_ref" and ((.deprecated // false) == false))) and
+        all(.parameters | any(.name == "owner_is_null"))) and
+    (.components.schemas.TransferOwnershipRequest.properties.new_owner_ref != null) and
+    (.components.schemas.ProjectCreate.properties.owner_ref != null) and
+    (.components.schemas.ProjectWithLead.properties.owner != null) and
+    ([.components.schemas.SampleResponse, .components.schemas.DatasetResponse, .components.schemas.InstrumentResponse] |
+        all(.properties.owner != null)) and
+    ([.components.schemas.SampleResponse, .components.schemas.DatasetResponse] | all(.properties.project != null)) and
+    (.components.schemas.DatasetResponse.properties.instrument != null) and
+    (.components.schemas.TransferOwnershipRead.properties.resource_mfid != null) and
+    (.components.schemas.DeletionRequestRead.properties.resource_mfid != null) and
+    (.components.schemas.AssociatedFileRead.properties.store_id != null) and
+    (.components.schemas.AccessPrincipalType.enum | contains(["instrument_members"])) and
+    (.paths["/users"].get.parameters | any(.name == "unique_id" and (.schema.anyOf | any(.type == "array")))) and
+    (.paths["/instruments/{instrument_ref}/users/{user_ref}"].post != null) and
     (.paths["/samples"].get.parameters | any(.name == "anchor_mfid")) and
     (.paths["/datasets"].get.parameters | any(.name == "anchor_mfid")) and
     ([.paths["/samples"].get, .paths["/datasets"].get, .paths["/samples/facets"].get, .paths["/datasets/facets"].get] |

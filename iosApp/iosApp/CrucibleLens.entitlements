@@ -5,6 +5,7 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:crucible.lbl.gov</string>
+		<string>applinks:staging.crucible.lbl.gov</string>
 	</array>
 </dict>
 </plist>

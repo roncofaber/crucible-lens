@@ -10,6 +10,7 @@ import crucible.lens.data.model.DatasetCreateRequest
 import crucible.lens.data.model.DatasetUpdateRequest
 import crucible.lens.data.model.Dataset
 import crucible.lens.data.model.ProjectCreateRequest
+import crucible.lens.data.model.ProjectReference
 import crucible.lens.data.model.ReassignProjectResponse
 import crucible.lens.data.model.Sample
 import crucible.lens.data.model.SampleCreateRequest
@@ -297,7 +298,7 @@ class CreateProjectViewModel(
                         projectId = draft.projectId.trim(),
                         title = draft.title.trim(),
                         organization = draft.organization.trim(),
-                        projectLeadUsername = draft.leadUsername.trim().ifBlank { null }
+                        ownerRef = draft.leadUsername.trim().ifBlank { null }
                     )
                 )) {
                     is ApiResult.Success -> {
@@ -307,7 +308,9 @@ class CreateProjectViewModel(
                     is ApiResult.Error -> _saveState.value = SaveState.Error(
                         when (resp.code) {
                             400 -> "A project lead is required"
+                            403 -> "Only administrators can make someone else the project lead"
                             404 -> "Couldn't find a user with that username"
+                            422 -> "A service account can't lead a project"
                             409 -> "That project ID is already taken"
                             else -> "Save failed (${resp.code})"
                         }
@@ -348,7 +351,7 @@ class EditResourceViewModel(
     // metadataWrite: null = unchanged or blank, skip the API call. Merge -> PATCH (only the
     // changed keys, so a concurrent edit to any other key survives). Replace -> POST ?overwrite=true
     // (only needed when a key was deleted in the editor, since PATCH can't express a delete).
-    fun updateSample(uuid: String, request: SampleUpdateRequest, metadataWrite: MetadataWrite? = null) {
+    fun updateSample(uuid: String, request: SampleUpdateRequest, metadataWrite: MetadataWrite? = null, isPublic: Boolean? = null) {
         if (_saveState.value is SaveState.Saving) return
         _saveState.value = SaveState.Saving
         val writeEpoch = repository.captureCacheEpoch()
@@ -359,6 +362,15 @@ class EditResourceViewModel(
                         var sample = resp.data
                         repository.cacheResource(uuid, sample, writeEpoch)
                         sample.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
+                        if (isPublic != null) {
+                            val visibility = repository.setResourcePublic(uuid, isPublic)
+                            if (visibility is ApiResult.Error) {
+                                _saveState.value = SaveState.Error("Saved, but visibility failed to update (${visibility.code})")
+                                return@launch
+                            }
+                            sample = sample.copy(isPublic = isPublic)
+                            repository.cacheResource(uuid, sample, writeEpoch)
+                        }
                         if (metadataWrite != null) {
                             val metaResp = when (metadataWrite) {
                                 is MetadataWrite.Merge -> apiClient.service.patchResourceMetadata(uuid, metadataWrite.updates)
@@ -391,6 +403,7 @@ class EditResourceViewModel(
         uuid: String,
         request: DatasetUpdateRequest,
         metadataWrite: MetadataWrite? = null,
+        isPublic: Boolean? = null,
         newInstrumentMfid: String? = null,
         previousInstrumentMfid: String? = null
     ) {
@@ -405,15 +418,20 @@ class EditResourceViewModel(
                         repository.cacheResource(uuid, dataset, writeEpoch)
                         dataset.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
                         dataset.resolvedInstrumentReference?.let { repository.invalidateInstrumentDatasets(it, writeEpoch) }
+                        if (isPublic != null) {
+                            val visibility = repository.setResourcePublic(uuid, isPublic)
+                            if (visibility is ApiResult.Error) {
+                                _saveState.value = SaveState.Error("Saved, but visibility failed to update (${visibility.code})")
+                                return@launch
+                            }
+                            dataset = dataset.copy(isPublic = isPublic)
+                            repository.cacheResource(uuid, dataset, writeEpoch)
+                        }
                         if (newInstrumentMfid != null) {
                             when (val assignment = apiClient.service.assignDatasetInstrument(uuid, newInstrumentMfid)) {
                                 is ApiResult.Success -> {
                                     val instrument = assignment.data.instrument
-                                    dataset = dataset.copy(
-                                        instrument = instrument,
-                                        instrumentId = instrument.instrumentId,
-                                        instrumentName = instrument.instrumentName
-                                    )
+                                    dataset = dataset.copy(instrument = instrument)
                                     repository.cacheResource(uuid, dataset, writeEpoch)
                                     previousInstrumentMfid?.let { repository.invalidateInstrumentDatasets(it, writeEpoch) }
                                     repository.invalidateInstrumentDatasets(newInstrumentMfid, writeEpoch)
@@ -479,9 +497,10 @@ class EditResourceViewModel(
                 when (val result = apiClient.service.reassignResourceProject(uuid, preview.newProjectId, confirm = true)) {
                     is ApiResult.Success -> {
                         val resolvedNewProjectId = result.data.newProjectId.ifBlank { preview.newProjectId }
+                        val newProject = result.data.newProjectMfid?.let { ProjectReference(it, resolvedNewProjectId) }
                         val moved = when (val resource = repository.getCachedResource(uuid)) {
-                            is Sample -> resource.copy(projectId = resolvedNewProjectId, project = null)
-                            is Dataset -> resource.copy(projectId = resolvedNewProjectId, project = null)
+                            is Sample -> newProject?.let { resource.copy(project = it) }
+                            is Dataset -> newProject?.let { resource.copy(project = it) }
                             else -> null
                         }
                         if (moved != null) repository.cacheResource(uuid, moved, writeEpoch)

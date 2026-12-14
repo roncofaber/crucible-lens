@@ -96,7 +96,7 @@ fun ProjectsListScreen(
     fun refreshProjects() {
         viewModel.load(forceRefresh = true)
         val ledProjectIds = (loadState as? LoadState.Success)?.data
-            ?.filter { it.projectLeadOrcid == currentUserOrcid }
+            ?.filter { it.leadUniqueId == currentUserOrcid }
             ?.map { it.projectId }
             ?: emptyList()
         if (currentUserOrcid != null && ledProjectIds.isNotEmpty()) {
@@ -199,7 +199,7 @@ fun ProjectsListScreen(
                 val matchesProject = project.title?.contains(searchQuery, ignoreCase = true) == true ||
                     project.projectId.contains(searchQuery, ignoreCase = true) ||
                     project.organization?.contains(searchQuery, ignoreCase = true) == true ||
-                    project.lead?.email?.contains(searchQuery, ignoreCase = true) == true
+                    project.owner?.email?.contains(searchQuery, ignoreCase = true) == true
 
                 // Search in cached samples
                 val matchesSamples = repository.getCachedProjectSamples(project.projectId)
@@ -213,7 +213,7 @@ fun ProjectsListScreen(
             }
         }
         textFiltered.filter { project ->
-            (!filterLedByMe || currentUserOrcid == null || project.projectLeadOrcid == currentUserOrcid) &&
+            (!filterLedByMe || currentUserOrcid == null || project.leadUniqueId == currentUserOrcid) &&
                 (!filterActiveOnly || project.status == null || project.status.equals("active", ignoreCase = true))
         }
     }

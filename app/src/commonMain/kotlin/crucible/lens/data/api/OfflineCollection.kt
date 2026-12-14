@@ -6,7 +6,7 @@ import kotlin.time.Instant
 fun CrucibleResource.facetValue(field: CollectionFacet): String? = when (field) {
     CollectionFacet.Type -> (this as? Sample)?.sampleType
     CollectionFacet.Measurement -> (this as? Dataset)?.measurement
-    CollectionFacet.Owner -> when (this) { is Sample -> owner?.uniqueId ?: ownerOrcid; is Dataset -> owner?.uniqueId ?: ownerOrcid }
+    CollectionFacet.Owner -> when (this) { is Sample -> ownerUniqueId; is Dataset -> ownerUniqueId }
     CollectionFacet.Project -> when (this) { is Sample -> project?.uniqueId; is Dataset -> project?.uniqueId }
     CollectionFacet.Instrument -> (this as? Dataset)?.instrument?.uniqueId
     CollectionFacet.Format -> (this as? Dataset)?.dataFormat
@@ -39,7 +39,6 @@ fun offlineCollectionPage(resources: List<CrucibleResource>, spec: CollectionSpe
                     selected(resource.instrument?.uniqueId, instrumentMfid, instrumentMfidIsNull) &&
                     selected(resource.dataFormat, dataFormat, dataFormatIsNull) &&
                     selected(resource.sessionName, sessionName, sessionNameIsNull) &&
-                    (instrumentName == null || resource.resolvedInstrumentName == instrumentName) &&
                     (dataType == null || resource.dataType == dataType) &&
                     (keyword == null || resource.name.contains(keyword, ignoreCase = true))
             }

@@ -22,17 +22,17 @@ import androidx.lifecycle.viewModelScope
 import crucible.lens.data.auth.BrowserLoginState
 import crucible.lens.data.auth.OAuthSessionManager
 import crucible.lens.platform.getPlatformContext
-import crucible.lens.platform.openInBrowser
+import crucible.lens.platform.openSignInPage
 import crucible.lens.ui.common.AppScaffold
 import crucible.lens.ui.common.AppTopBar
 import kotlinx.coroutines.launch
 
-class BrowserLoginViewModel(private val sessions: OAuthSessionManager) : ViewModel() {
+class BrowserLoginViewModel(private val sessions: OAuthSessionManager, private val stepUp: Boolean) : ViewModel() {
     val state = sessions.loginState
 
     init { start() }
 
-    fun start() { viewModelScope.launch { sessions.startLogin() } }
+    fun start() { viewModelScope.launch { sessions.startLogin(stepUp) } }
 
     override fun onCleared() {
         sessions.cancelLogin()
@@ -45,7 +45,7 @@ fun BrowserLoginScreen(viewModel: BrowserLoginViewModel, onBack: () -> Unit, onS
     val context = getPlatformContext()
     LaunchedEffect(state) {
         when (val current = state) {
-            is BrowserLoginState.Waiting -> openInBrowser(context, current.authorizationUrl)
+            is BrowserLoginState.Waiting -> openSignInPage(context, current.authorizationUrl)
             BrowserLoginState.SignedIn -> onSignedIn()
             else -> Unit
         }
@@ -63,7 +63,7 @@ fun BrowserLoginScreen(viewModel: BrowserLoginViewModel, onBack: () -> Unit, onS
                 }
                 is BrowserLoginState.Waiting -> {
                     Text("Finish signing in in your browser. You will return to Crucible Lens when sign-in is complete.")
-                    Button(onClick = { openInBrowser(context, current.authorizationUrl) }) { Text("Open browser") }
+                    Button(onClick = { openSignInPage(context, current.authorizationUrl) }) { Text("Open browser") }
                     Button(onClick = viewModel::start) { Text("Restart sign-in") }
                 }
                 else -> CircularProgressIndicator()

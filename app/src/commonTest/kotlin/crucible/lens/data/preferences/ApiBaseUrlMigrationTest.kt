@@ -5,11 +5,9 @@ import kotlin.test.assertEquals
 
 class ApiBaseUrlMigrationTest {
     @Test
-    fun retiredOfficialUrlMigratesToV3() {
-        assertEquals(
-            AppPreferences.DEFAULT_API_BASE_URL,
-            migrateOfficialApiBaseUrl("https://crucible.lbl.gov/api/v2")
-        )
+    fun retiredOfficialUrlsMigrateToV4() {
+        assertEquals(AppPreferences.DEFAULT_API_BASE_URL, migrateOfficialApiBaseUrl("https://crucible.lbl.gov/api/v2"))
+        assertEquals(AppPreferences.DEFAULT_API_BASE_URL, migrateOfficialApiBaseUrl("https://crucible.lbl.gov/api/v3/"))
     }
 
     @Test

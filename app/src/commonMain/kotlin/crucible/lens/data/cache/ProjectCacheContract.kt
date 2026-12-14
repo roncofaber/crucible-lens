@@ -3,6 +3,7 @@ package crucible.lens.data.cache
 import crucible.lens.data.model.Dataset
 import crucible.lens.data.model.Project
 import crucible.lens.data.model.Sample
+import crucible.lens.data.model.resolvedProjectId
 import crucible.lens.data.util.PlatformCrypto
 import crucible.lens.platform.PlatformContext
 import kotlinx.serialization.Serializable
@@ -51,8 +52,8 @@ data class CachedProjectContent(
     val replica: ProjectReplicaMetadata = ProjectReplicaMetadata(lastSuccessfulSyncAt = cachedAt)
 ) {
     init {
-        require(samples.all { it.projectId == null || it.projectId == projectSlug })
-        require(datasets.all { it.projectId == null || it.projectId == projectSlug })
+        require(samples.all { it.resolvedProjectId == null || it.resolvedProjectId == projectSlug })
+        require(datasets.all { it.resolvedProjectId == null || it.resolvedProjectId == projectSlug })
     }
 }
 
@@ -90,8 +91,8 @@ internal fun CachedProjectContents.migrate(owner: ProjectCacheOwner): CachedProj
 internal fun CachedProjectContent.applyDelta(delta: ProjectContentDelta): CachedProjectContent {
     require(delta.projectMfid == projectMfid)
     require(delta.projectSlug == projectSlug)
-    require(delta.samples.all { it.projectId == null || it.projectId == projectSlug })
-    require(delta.datasets.all { it.projectId == null || it.projectId == projectSlug })
+    require(delta.samples.all { it.resolvedProjectId == null || it.resolvedProjectId == projectSlug })
+    require(delta.datasets.all { it.resolvedProjectId == null || it.resolvedProjectId == projectSlug })
     if (delta.synchronizedAt < replica.lastSuccessfulSyncAt) return this
 
     val sampleTombstones = replica.deletedSampleIds + delta.deletedSampleIds

@@ -1,8 +1,10 @@
 package crucible.lens.data.model
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import kotlinx.serialization.json.JsonNames
 import kotlinx.serialization.json.JsonObject
 
 sealed class CrucibleResource {
@@ -19,8 +21,6 @@ data class Sample(
     @SerialName("sample_name") val sampleName: String? = null,
     @SerialName("description") override val description: String? = null,
     @SerialName("sample_type") val sampleType: String? = null,
-    @SerialName("owner_orcid") val ownerOrcid: String? = null,
-    @SerialName("project_id") val projectId: String? = null,
     @SerialName("project") val project: ProjectReference? = null,
     @SerialName("project_relation") val projectRelation: ProjectRelation? = null,
     @SerialName("public") val isPublic: Boolean? = null,
@@ -29,13 +29,13 @@ data class Sample(
     @SerialName("modification_time") val modificationTime: String? = null,
     @SerialName("resource_type") override val resourceType: String? = null,
     @SerialName("scientific_metadata") val scientificMetadata: JsonObject? = null,
-    @SerialName("datasets") val datasets: List<DatasetReference>? = null,
     @SerialName("deletion_request") val deletionRequest: DeletionRequestRead? = null,
     @SerialName("links") val links: List<ResourceLink>? = null,
     @SerialName("owner") val owner: User? = null,
     @SerialName("capabilities") override val capabilities: ResourceCapabilities? = null
 ) : CrucibleResource() {
     override val name: String get() = sampleName ?: uniqueId
+    val ownerUniqueId: String? get() = owner?.uniqueId
 }
 
 @Serializable
@@ -70,13 +70,9 @@ data class Dataset(
     @SerialName("dataset_name") val datasetName: String? = null,
     @SerialName("description") override val description: String? = null,
     @SerialName("measurement") val measurement: String? = null,
-    @SerialName("project_id") val projectId: String? = null,
-    @SerialName("instrument_name") val instrumentName: String? = null,
-    @SerialName("instrument_id") val instrumentId: String? = null,
     @SerialName("instrument") val instrument: InstrumentReference? = null,
     @SerialName("project") val project: ProjectReference? = null,
     @SerialName("project_relation") val projectRelation: ProjectRelation? = null,
-    @SerialName("owner_orcid") val ownerOrcid: String? = null,
     @SerialName("data_format") val dataFormat: String? = null,
     @SerialName("scientific_metadata") val scientificMetadata: JsonObject? = null,
     @SerialName("timestamp") val timestamp: String? = null,
@@ -93,34 +89,35 @@ data class Dataset(
     @SerialName("capabilities") override val capabilities: ResourceCapabilities? = null
 ) : CrucibleResource() {
     override val name: String get() = datasetName ?: uniqueId
+    val ownerUniqueId: String? get() = owner?.uniqueId
 }
 
 val Dataset.resolvedInstrumentName: String?
-    get() = instrument?.instrumentName?.takeIf { it.isNotBlank() } ?: instrumentName
+    get() = instrument?.instrumentName?.takeIf { it.isNotBlank() }
 
 val Dataset.resolvedInstrumentReference: String?
-    get() = instrument?.uniqueId ?: instrumentId
+    get() = instrument?.uniqueId
 
 val Dataset.resolvedInstrumentId: String?
-    get() = instrument?.instrumentId ?: instrumentId
+    get() = instrument?.instrumentId
 
 val Dataset.resolvedProjectName: String?
-    get() = project?.title?.takeIf { it.isNotBlank() } ?: project?.projectId ?: projectId
+    get() = project?.title?.takeIf { it.isNotBlank() } ?: project?.projectId
 
 val Dataset.resolvedProjectReference: String?
-    get() = project?.uniqueId ?: projectId
+    get() = project?.uniqueId
 
 val Dataset.resolvedProjectId: String?
-    get() = project?.projectId ?: projectId
+    get() = project?.projectId
 
 val Sample.resolvedProjectName: String?
-    get() = project?.title?.takeIf { it.isNotBlank() } ?: project?.projectId ?: projectId
+    get() = project?.title?.takeIf { it.isNotBlank() } ?: project?.projectId
 
 val Sample.resolvedProjectReference: String?
-    get() = project?.uniqueId ?: projectId
+    get() = project?.uniqueId
 
 val Sample.resolvedProjectId: String?
-    get() = project?.projectId ?: projectId
+    get() = project?.projectId
 
 /** Shared accessor for date-based sorting — Sample and Dataset each declare their own field. */
 fun CrucibleResource.creationTimeOrEmpty(): String = when (this) {
@@ -155,8 +152,7 @@ data class Thumbnail(
     @SerialName("dataset_mfid") val datasetMfid: String? = null,
     @SerialName("thumbnail_b64str") val thumbnailB64: String,
     @SerialName("thumbnail_name") val thumbnailName: String? = null,
-    @SerialName("mime_type") val mimeType: String = "image/jpeg",
-    @SerialName("dataset_id") val datasetId: Int? = null
+    @SerialName("mime_type") val mimeType: String = "image/jpeg"
 )
 
 @Serializable
@@ -276,6 +272,7 @@ enum class AccessPrincipalType {
     @SerialName("service_account") ServiceAccount,
     @SerialName("project") Project,
     @SerialName("instrument") Instrument,
+    @SerialName("instrument_members") InstrumentMembers,
     @SerialName("public") Public,
     @SerialName("system") System,
     @SerialName("unknown") Unknown
@@ -318,7 +315,15 @@ data class AccessGroupMember(
     val email: String? = null,
     @SerialName("is_service_account") val isServiceAccount: Boolean = false,
     val role: String
-)
+) {
+    fun asAccessGrant() = AccessGrant(
+        principalId = uniqueId,
+        principalType = if (isServiceAccount) AccessPrincipalType.ServiceAccount else AccessPrincipalType.User,
+        permission = AccessPermission.entries.firstOrNull { it.name.equals(role, ignoreCase = true) } ?: AccessPermission.Viewer,
+        slug = username,
+        displayName = listOfNotNull(firstName, lastName).joinToString(" ").ifBlank { null }
+    )
+}
 
 @Serializable
 data class Project(
@@ -326,10 +331,11 @@ data class Project(
     @SerialName("project_id") val projectId: String,
     @SerialName("title") val title: String? = null,
     @SerialName("organization") val organization: String? = null,
-    @SerialName("project_lead_orcid") val projectLeadOrcid: String? = null,
     @SerialName("status") val status: String? = null,
     @SerialName("role") val role: String? = null,
-    @SerialName("lead") val lead: User? = null,
+    // Caches written before API 4 support stored the owner as `lead`.
+    @OptIn(ExperimentalSerializationApi::class)
+    @SerialName("owner") @JsonNames("lead") val owner: User? = null,
     @SerialName("creation_time") val createdAt: String? = null,
     @SerialName("modification_time") val modifiedAt: String? = null,
     @SerialName("last_activity_at") val lastActivityAt: String? = null,
@@ -337,7 +343,9 @@ data class Project(
     @SerialName("scientific_metadata") val scientificMetadata: JsonObject? = null,
     @SerialName("members") val members: List<AccessGroupMember>? = null,
     @SerialName("capabilities") val capabilities: ResourceCapabilities? = null
-)
+) {
+    val leadUniqueId: String? get() = owner?.uniqueId
+}
 
 @Serializable
 data class InstrumentUpdateRequest(
@@ -392,29 +400,25 @@ data class ProjectCreateRequest(
     @SerialName("project_id") val projectId: String,
     @SerialName("title") val title: String,
     @SerialName("organization") val organization: String,
-    @SerialName("project_lead_username") val projectLeadUsername: String? = null,
+    @SerialName("owner_ref") val ownerRef: String? = null,
     @SerialName("status") val status: String = "active"
 )
 
 @Serializable
 data class TransferOwnershipRequest(
-    @SerialName("new_owner") val newOwner: String
+    @SerialName("new_owner_ref") val newOwnerRef: String
 )
 
 @Serializable
 data class TransferOwnershipResponse(
-    @SerialName("resource_mfid") val resourceMfid: String? = null,
-    @SerialName("resource_id") val resourceId: String = "",
+    @SerialName("resource_mfid") val resourceMfid: String,
     @SerialName("previous_owner") val previousOwner: User? = null,
     @SerialName("new_owner") val newOwner: User
-) {
-    val resolvedResourceMfid: String get() = resourceMfid?.takeIf { it.isNotBlank() } ?: resourceId
-}
+)
 
 @Serializable
 data class JoinRequest(
     @SerialName("id") val id: Int,
-    @SerialName("group_name") val groupName: String? = null,
     @SerialName("requester_id") val requesterId: String,
     @SerialName("reason") val reason: String? = null,
     @SerialName("status") val status: String,
@@ -427,10 +431,10 @@ data class JoinRequest(
     @SerialName("requester") val requester: User? = null,
     @SerialName("reviewer") val reviewer: User? = null
 ) {
-    val projectLabel: String get() = project?.projectId ?: groupName ?: projectMfid.orEmpty()
+    val projectLabel: String get() = project?.projectId ?: projectMfid.orEmpty()
 
     fun belongsToProject(reference: String): Boolean =
-        reference == projectMfid || reference == project?.projectId || reference == groupName
+        reference == projectMfid || reference == project?.projectId
 }
 
 @Serializable
@@ -469,7 +473,6 @@ data class Instrument(
     @SerialName("instrument_type") val instrumentType: String? = null,
     @SerialName("manufacturer") val manufacturer: String? = null,
     @SerialName("model") val model: String? = null,
-    @SerialName("owner_orcid") val ownerOrcid: String? = null,
     @SerialName("owner") val owner: User? = null,
     @SerialName("location") val location: String? = null,
     @SerialName("description") val description: String? = null,
@@ -483,9 +486,11 @@ data class Instrument(
     @SerialName("status") val status: String? = null,
     @SerialName("role") val role: AccessPermission? = null,
     @SerialName("deletion_request") val deletionRequest: DeletionRequestRead? = null,
-    @SerialName("members") val members: List<AccessGrant>? = null,
+    @SerialName("members") val members: List<AccessGroupMember>? = null,
     @SerialName("capabilities") val capabilities: ResourceCapabilities? = null
-)
+) {
+    val ownerUniqueId: String? get() = owner?.uniqueId
+}
 
 @Serializable
 data class PaginatedResponse<T>(
@@ -515,7 +520,6 @@ data class DatasetCreateRequest(
     @SerialName("project_id") val projectId: String? = null,
     @SerialName("project_mfid") val projectMfid: String? = null,
     @SerialName("measurement") val measurement: String? = null,
-    @SerialName("instrument_name") val instrumentName: String? = null,
     @SerialName("instrument_id") val instrumentId: String? = null,
     @SerialName("instrument_mfid") val instrumentMfid: String? = null,
     @SerialName("data_format") val dataFormat: String? = null,
@@ -561,7 +565,7 @@ data class ServiceAccountSummary(
 data class ServiceAccountKeyStatus(
     val valid: Boolean = false,
     @SerialName("created_at") val createdAt: String = "",
-    @SerialName("expires_at") val expiresAt: String = "",
+    @SerialName("expires_at") val expiresAt: String? = null,
     @SerialName("last_used_at") val lastUsedAt: String? = null
 )
 
@@ -599,8 +603,7 @@ data class SampleUpdateRequest(
     @SerialName("sample_name") val sampleName: String? = null,
     @SerialName("sample_type") val sampleType: String? = null,
     @SerialName("description") val description: String? = null,
-    @SerialName("timestamp") val timestamp: String? = null,
-    @SerialName("public") val public: Boolean? = null
+    @SerialName("timestamp") val timestamp: String? = null
 )
 
 @Serializable
@@ -610,7 +613,6 @@ data class DatasetUpdateRequest(
     @SerialName("data_format") val dataFormat: String? = null,
     @SerialName("session_name") val sessionName: String? = null,
     @SerialName("timestamp") val timestamp: String? = null,
-    @SerialName("public") val public: Boolean? = null,
     @SerialName("data_type") val dataType: String? = null
 )
 
@@ -792,6 +794,7 @@ data class AssociatedFile(
     val mfid: String,
     val filename: String,
     @SerialName("storage_backend") val storageBackend: String = "gcs",
+    @SerialName("store_id") val storeId: String? = null,
     @SerialName("storage_path") val storagePath: String? = null,
     @SerialName("access_note") val accessNote: String? = null,
     val size: Long? = null,
@@ -909,7 +912,6 @@ data class DeletionRequestCapabilities(
 data class DeletionRequestRead(
     @SerialName("id") val id: Int = -1,
     @SerialName("resource_mfid") val resourceMfid: String = "",
-    @SerialName("resource_id") val resourceId: String? = null,
     @SerialName("resource_name") val resourceName: String? = null,
     @SerialName("resource_type") val resourceType: String? = null,
     @SerialName("project_id") val projectId: String? = null,

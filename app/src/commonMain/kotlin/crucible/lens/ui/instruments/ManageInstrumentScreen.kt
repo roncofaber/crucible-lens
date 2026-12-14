@@ -29,6 +29,7 @@ import crucible.lens.data.util.accessGrantMutationTarget
 import crucible.lens.data.util.asGrantRole
 import crucible.lens.data.util.displayLabel
 import crucible.lens.data.util.userDisplayName
+import crucible.lens.ui.access.AccessCandidateType
 import crucible.lens.ui.access.AddAccessDialog
 import crucible.lens.ui.access.EditAccessDialog
 import crucible.lens.ui.access.grantName
@@ -180,6 +181,7 @@ fun ManageInstrumentScreen(
         AddAccessDialog(
             state = current,
             allowedRoles = (state as? InstrumentManageState.Loaded)?.allowedGrantRoles.orEmpty(),
+            candidateTypes = listOf(AccessCandidateType.User),
             onTypeChange = viewModel::selectMemberCandidateType,
             onQueryChange = viewModel::updateMemberCandidateQuery,
             onRetrySearch = viewModel::retryMemberCandidateSearch,
@@ -706,8 +708,8 @@ private fun InstrumentInfoCard(instrument: Instrument, onUserClick: (String) -> 
             InfoRow(icon = AppIcons.Straighten, label = "Model", value = instrument.model ?: "—")
             InfoRow(icon = AppIcons.Place, label = "Location", value = instrument.location ?: "—")
             val owner = instrument.owner
-            val ownerIdentifier = owner?.username ?: owner?.uniqueId ?: instrument.ownerOrcid
-            val ownerDisplay = owner?.let { userDisplayName(it) } ?: instrument.ownerOrcid ?: "Not available"
+            val ownerIdentifier = owner?.username ?: owner?.uniqueId
+            val ownerDisplay = owner?.let { userDisplayName(it) } ?: "Not available"
             if (ownerIdentifier != null) {
                 ClickableInfoRow(icon = AppIcons.Person, label = "Owner", value = ownerDisplay, onClick = { onUserClick(ownerIdentifier) })
             } else {

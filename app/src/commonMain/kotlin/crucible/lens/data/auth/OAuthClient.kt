@@ -43,11 +43,11 @@ class OAuthClient(engine: HttpClientEngine? = null) {
         Parameters.build {
             append("grant_type", "authorization_code")
             append("client_id", OAUTH_CLIENT_ID)
-            append("redirect_uri", OAUTH_REDIRECT_URI)
+            append("redirect_uri", login.redirectUri)
             append("code", code)
             append("code_verifier", login.verifier)
         },
-        login.metadata.issuer, secureOAuthValue(), now
+        login.metadata.issuer, secureOAuthValue(), now, previous = null
     )
 
     internal suspend fun refresh(session: OAuthSession, now: Long): OAuthSession {
@@ -56,7 +56,7 @@ class OAuthClient(engine: HttpClientEngine? = null) {
             append("grant_type", "refresh_token")
             append("client_id", OAUTH_CLIENT_ID)
             append("refresh_token", session.refreshToken)
-        }, session.apiBaseUrl, session.sessionId, now)
+        }, session.apiBaseUrl, session.sessionId, now, previous = session)
     }
 
     internal suspend fun revoke(session: OAuthSession): Boolean = try {
@@ -72,7 +72,7 @@ class OAuthClient(engine: HttpClientEngine? = null) {
         false
     }
 
-    private suspend fun tokens(endpoint: String, fields: Parameters, issuer: String, sessionId: String, now: Long): OAuthSession {
+    private suspend fun tokens(endpoint: String, fields: Parameters, issuer: String, sessionId: String, now: Long, previous: OAuthSession?): OAuthSession {
         val response = client.submitForm(endpoint, fields)
         if (response.status.value !in 200..299) {
             val error = runCatching { response.body<JsonObject>()["error"]?.jsonPrimitive?.content }.getOrNull()
@@ -85,7 +85,11 @@ class OAuthClient(engine: HttpClientEngine? = null) {
         val tokens = response.body<TokenResponse>()
         require(tokens.tokenType.equals("Bearer", ignoreCase = true) && tokens.accessToken.isNotBlank() &&
             tokens.refreshToken.isNotBlank() && tokens.expiresIn in 1..31_536_000) { "The server returned an invalid session." }
-        return OAuthSession(sessionId, issuer, tokens.accessToken, tokens.refreshToken, now + tokens.expiresIn * 1000)
+        return OAuthSession(
+            sessionId, issuer, tokens.accessToken, tokens.refreshToken, now + tokens.expiresIn * 1000,
+            userUniqueId = tokens.userUniqueId ?: previous?.userUniqueId,
+            authTime = tokens.authTime ?: previous?.authTime
+        )
     }
 }
 
@@ -94,5 +98,7 @@ private class TokenResponse(
     @SerialName("access_token") val accessToken: String,
     @SerialName("refresh_token") val refreshToken: String,
     @SerialName("token_type") val tokenType: String,
-    @SerialName("expires_in") val expiresIn: Long
+    @SerialName("expires_in") val expiresIn: Long,
+    @SerialName("user_unique_id") val userUniqueId: String? = null,
+    @SerialName("auth_time") val authTime: Long? = null
 )

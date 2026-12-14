@@ -25,7 +25,7 @@ Choose pagination from the endpoint response:
 | Keyset cursor list (samples, datasets, projects, instruments, join/deletion requests) | `fetchAllPagesCursor` |
 | Intentionally bounded search | Decode the paginated envelope and use `items`; no all-pages helper |
 
-Interactive resource browsing uses `CollectionSpec` and `getCollectionPage` or `getCollectionFacets`, consuming one cursor page per action. Reserve all-pages helpers for synchronization and other workflows that explicitly need complete collections. Use staging (`https://crucible.lbl.gov/testapi-staging/openapi.json`) as the release contract reference and run `./scripts/check-api-contract.sh`.
+Interactive resource browsing uses `CollectionSpec` and `getCollectionPage` or `getCollectionFacets`, consuming one cursor page per action. Reserve all-pages helpers for synchronization and other workflows that explicitly need complete collections. Use staging (`https://staging.crucible.lbl.gov/api/v4/openapi.json`) as the release contract reference and run `./scripts/check-api-contract.sh`.
 
 Keep fixed project/instrument scope separate from editable filters. Facet suggestions omit only their own selection and then reapply fixed scope; grouped views retain every filter. Preserve null buckets, exact wire values, and server ordering. The API has no measurement-date facet and does not support keyword, data type, or legacy instrument-name constraints on facets; use flat browsing for those filters. Sibling sequences retain collection queries and continuation cursors, with an inclusive `anchor_mfid` only for the initial window. Never combine an anchor and a cursor or locally re-sort a partial server page.
 
@@ -39,7 +39,7 @@ Sample and dataset create/update DTOs do not accept `scientific_metadata`; the s
 - On create, use a plain metadata `POST`. Record the created resource's `uniqueId` after the structural `POST` succeeds so retrying a failed metadata write updates the existing resource instead of creating a duplicate.
 - On edit, use `diffMetadataWrite` from `ui/common/MetadataEditor.kt`.
 - If no key was deleted, `PATCH` only the changed top-level keys.
-- If a key was deleted, `POST ?overwrite=true` with the complete object because `PATCH` cannot express deletion.
+- If a key was deleted at any depth, `POST ?overwrite=true` with the complete object because `PATCH` merges nested objects and cannot express deletion.
 
 ## Repository and cache
 

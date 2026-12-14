@@ -193,9 +193,9 @@ class SearchViewModel(
         val resources = (projects as? ApiResult.Success)?.data.orEmpty().map {
             ResourceSearchResult(it.projectId, "project", it.title ?: it.projectId)
         } + (samples as? ApiResult.Success)?.data.orEmpty().map {
-            ResourceSearchResult(it.uniqueId, "sample", it.name, it.ownerOrcid, projectId = it.resolvedProjectId, projectLabel = it.resolvedProjectName, scientificMetadata = it.scientificMetadata)
+            ResourceSearchResult(it.uniqueId, "sample", it.name, it.ownerUniqueId, projectId = it.resolvedProjectId, projectLabel = it.resolvedProjectName, scientificMetadata = it.scientificMetadata)
         } + (datasets as? ApiResult.Success)?.data.orEmpty().map {
-            ResourceSearchResult(it.uniqueId, "dataset", it.name, it.ownerOrcid, projectId = it.resolvedProjectId, projectLabel = it.resolvedProjectName, scientificMetadata = it.scientificMetadata)
+            ResourceSearchResult(it.uniqueId, "dataset", it.name, it.ownerUniqueId, projectId = it.resolvedProjectId, projectLabel = it.resolvedProjectName, scientificMetadata = it.scientificMetadata)
         }
 
         publish(

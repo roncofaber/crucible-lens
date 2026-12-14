@@ -27,7 +27,7 @@ data class CollectionSpec(
     val direction: PageDirection = PageDirection.Descending
 ) {
     val supportsFacets: Boolean get() = kind == ResourceKind.Sample ||
-        (datasets.keyword == null && datasets.dataType == null && (datasets.instrumentName == null || scope.instrumentMfid != null))
+        (datasets.keyword == null && datasets.dataType == null)
     val resource: ResourceCollectionQuery get() = if (kind == ResourceKind.Sample) samples.resource else datasets.resource
     val sortState: SortState get() = SortState(
         when (sort) { ResourceSort.Name -> SortField.NAME; ResourceSort.Created -> SortField.DATE; ResourceSort.Modified -> SortField.ACTIVITY },
@@ -63,7 +63,6 @@ data class CollectionSpec(
         return query.copy(
             resource = scoped(query.resource, facet == null),
             instrumentMfid = scope.instrumentMfid ?: query.instrumentMfid,
-            instrumentName = if (scope.instrumentMfid != null) null else query.instrumentName,
             instrumentMfidIsNull = if (scope.instrumentMfid != null) null else query.instrumentMfidIsNull
         )
     }
@@ -83,7 +82,7 @@ data class CollectionSpec(
             ),
             datasets = when (field) {
                 CollectionFacet.Measurement -> datasets.copy(measurement = value, measurementIsNull = missing)
-                CollectionFacet.Instrument -> datasets.copy(instrumentMfid = value, instrumentName = null, instrumentMfidIsNull = missing)
+                CollectionFacet.Instrument -> datasets.copy(instrumentMfid = value, instrumentMfidIsNull = missing)
                 CollectionFacet.Format -> datasets.copy(dataFormat = value, dataFormatIsNull = missing)
                 CollectionFacet.Session -> datasets.copy(sessionName = value, sessionNameIsNull = missing)
                 else -> datasets
@@ -120,7 +119,7 @@ fun defaultSiblingSpec(resource: CrucibleResource, group: String? = null): Colle
         else -> if (kind == ResourceKind.Sample) CollectionFacet.Type else CollectionFacet.Measurement
     }
     val value = when (field) {
-        CollectionFacet.Owner -> when (resource) { is Sample -> resource.owner?.uniqueId ?: resource.ownerOrcid; is Dataset -> resource.owner?.uniqueId ?: resource.ownerOrcid }
+        CollectionFacet.Owner -> when (resource) { is Sample -> resource.ownerUniqueId; is Dataset -> resource.ownerUniqueId }
         CollectionFacet.Type -> (resource as Sample).sampleType
         CollectionFacet.Measurement -> (resource as Dataset).measurement
         CollectionFacet.Instrument -> (resource as Dataset).instrument?.uniqueId

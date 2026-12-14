@@ -275,7 +275,7 @@ class DataSyncManager(private val repository: CrucibleRepository) {
             }
 
             val ledProjectIds = if (currentUserOrcid != null) {
-                projects.filter { it.projectLeadOrcid == currentUserOrcid }.map { it.projectId }
+                projects.filter { it.leadUniqueId == currentUserOrcid }.map { it.projectId }
             } else {
                 emptyList()
             }

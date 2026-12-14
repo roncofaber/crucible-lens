@@ -42,7 +42,7 @@ class ResourceCollectionsTest {
             assertEquals("asc", it["direction"])
             assertEquals("instrument", it["instrument_mfid"])
             assertEquals("run 2", it["session_name"])
-            assertEquals("owner", it["owner_id"])
+            assertEquals("owner", it["owner_ref"])
             assertEquals("2026-10-01T00:00:00Z", it["modification_time_gte"])
             assertNull(it["anchor_mfid"])
         }
@@ -108,13 +108,12 @@ class ResourceCollectionsTest {
 
     @Test
     fun groupQueriesReplaceConflictingSelectionsIncludingNulls() {
-        val spec = CollectionSpec(ResourceKind.Dataset, datasets = DatasetCollectionQuery(measurement = "XRD", measurementIsNull = false, instrumentName = "Legacy"))
+        val spec = CollectionSpec(ResourceKind.Dataset, datasets = DatasetCollectionQuery(measurement = "XRD", measurementIsNull = false))
         val missing = spec.inBucket(CollectionFacet.Measurement, null).datasetQuery()
         assertNull(missing.measurement)
         assertEquals(true, missing.measurementIsNull)
         val selected = spec.inBucket(CollectionFacet.Instrument, "instrument").datasetQuery()
         assertEquals("instrument", selected.instrumentMfid)
-        assertNull(selected.instrumentName)
         assertNull(selected.instrumentMfidIsNull)
         val noOwner = spec.inBucket(CollectionFacet.Owner, null).datasetQuery().resource
         assertNull(noOwner.ownerId)
@@ -125,7 +124,6 @@ class ResourceCollectionsTest {
     fun filtersNotSupportedByFacetsUseFlatCollections() {
         assertFalse(CollectionSpec(ResourceKind.Dataset, datasets = DatasetCollectionQuery(keyword = "x")).supportsFacets)
         assertFalse(CollectionSpec(ResourceKind.Dataset, datasets = DatasetCollectionQuery(dataType = "raw")).supportsFacets)
-        assertFalse(CollectionSpec(ResourceKind.Dataset, datasets = DatasetCollectionQuery(instrumentName = "name")).supportsFacets)
         assertTrue(CollectionSpec(ResourceKind.Dataset, datasets = DatasetCollectionQuery(instrumentMfid = "id")).supportsFacets)
     }
 

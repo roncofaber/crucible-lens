@@ -871,7 +871,7 @@ fun ResourceDetailScreen(
     pendingDeletionReview?.let { (reviewRequest, decision) ->
         val isSubmittingReview = deletionRequestReviewState is DeletionRequestReviewState.Submitting
         val reviewError = (deletionRequestReviewState as? DeletionRequestReviewState.Error)?.message
-        val targetResourceId = reviewRequest.resourceId ?: currentDisplayResource?.uniqueId ?: uuid
+        val targetResourceId = reviewRequest.resourceMfid.ifBlank { currentDisplayResource?.uniqueId ?: uuid }
         DeletionReviewDialog(
             request = reviewRequest,
             decision = decision,

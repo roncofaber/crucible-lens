@@ -155,7 +155,7 @@ internal fun AssociatedFilesCard(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         files.sortedBy { it.filename }.forEach { file ->
                             val name = displayName(file.filename)
-                            val ingested = file.storagePath != null
+                            val ingested = file.storeId != null
                             val downloadKey = AssociatedFileActionKey(datasetUuid, file.mfid, AssociatedFileAction.DOWNLOAD)
                             val shareKey = AssociatedFileActionKey(datasetUuid, file.mfid, AssociatedFileAction.SHARE)
                             val downloadState = actionStates[downloadKey]

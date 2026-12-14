@@ -66,9 +66,7 @@ internal fun formatDeletionPreviewSummary(preview: DeletionPreviewRead?): List<S
 }
 
 internal fun deletionResourceDisplayLabel(request: DeletionRequestRead): String =
-    request.resourceName?.takeIf { it.isNotBlank() }
-        ?: request.resourceId?.takeIf { it.isNotBlank() }
-        ?: request.resourceMfid
+    request.resourceName?.takeIf { it.isNotBlank() } ?: request.resourceMfid
 
 @Composable
 internal fun DeletionRequestRow(

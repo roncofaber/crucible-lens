@@ -47,7 +47,7 @@ The iOS entry point is `iosMain/App.kt`, reached via `MainViewController.kt` →
 | API key and OAuth token storage | AES-GCM ciphertext in DataStore with a key held by Android Keystore | Device-only Keychain item |
 | Offline project storage | Atomic app-private JSON file | Atomic app-private Library file |
 | Connectivity monitoring | `ConnectivityManager.NetworkCallback` | Network framework path updates through `NWPathMonitor` |
-| Crucible and OAuth callback links | Verified App Links received by `MainActivity` | Universal Links received by SwiftUI `onContinueUserActivity` and `onOpenURL` |
+| Crucible and OAuth callback links | Verified App Links received by `MainActivity`; sign-in prefers an AndroidX Auth Tab result | Universal Links received by SwiftUI `onContinueUserActivity` and `onOpenURL` |
 | Clipboard | `ClipboardManager` | `UIPasteboard` |
 | External URL opening | `Intent.ACTION_VIEW` | `UIApplication.openURL` |
 | Crucible Web browser opening | Explicit AndroidX Custom Tab browser | `UIApplication.openURL`; Universal Links opened by their originating app stay in the browser |
@@ -68,14 +68,15 @@ Android backup and device-transfer rules exclude legacy credential preferences a
 ## Known gaps on iOS
 
 1. **Splash screen** - add via Xcode (`LaunchScreen.storyboard` or the `UILaunchScreen` Info.plist key).
+2. **Browser sign-in is deferred.** iOS opens the sign-in page in Safari and relies on a Universal Link to return, but neither official host serves `apple-app-site-association`, so the callback never reaches the app; API-key sign-in works. To finish it: serve the association file on both hosts (see [iOS Universal Links](#ios-universal-links)), set `DEVELOPMENT_TEAM` and enable Associated Domains for `crucible.lens`, and replace `openSignInPage`'s `openUrl` actual with `ASWebAuthenticationSession` using `Callback.https(host:path:)` (iOS 17.4 or later); that callback needs the `webcredentials` associated-domain service for the host and its association file, and is reported not to work in the Simulator. Then run a sign-in and a "Sign in again" step-up on a device.
 
 The app ships on Android only today, so this does not block the current distribution.
 
 ## Browser sign-in deployment
 
-Lens uses public client ID `crucible-lens` and exact callback `https://crucible.lbl.gov/lens/oauth/callback`. Current upstream crucible-api accepts HTTPS callbacks or loopback HTTP, rejecting custom URI schemes. Nano's loopback listener is suitable for desktop CLI use; mobile Lens uses verified HTTPS App Links and Universal Links. No client secret belongs in the app.
+Lens uses public client ID `crucible-lens`. Its callback is `https://{host}/lens/oauth/callback` on the server's own host for `crucible.lbl.gov` and `staging.crucible.lbl.gov`, and the production callback for any other server, which must then register `https://crucible.lbl.gov/lens/oauth/callback`. The Android manifest and iOS entitlements claim the callback path on both official hosts. Current upstream crucible-api accepts HTTPS callbacks or loopback HTTP, rejecting custom URI schemes. Nano's loopback listener is suitable for desktop CLI use; mobile Lens follows RFC 8252 with verified HTTPS App Links and Universal Links. On Android, an AndroidX Auth Tab (androidx.browser 1.9 or later and a supporting browser) returns the callback after checking Digital Asset Links; other browsers fall back to a Custom Tab and the App Link. iOS sign-in is deferred (see [Known gaps on iOS](#known-gaps-on-ios)). No client secret belongs in the app.
 
-Add this entry to the server's `CRUCIBLE_AUTH_CLIENTS` JSON array while preserving its other clients:
+Add this entry to the server's `CRUCIBLE_AUTH_CLIENTS` JSON array while preserving its other clients, with the callback on that server's host (staging uses `https://staging.crucible.lbl.gov/lens/oauth/callback`):
 
 ```json
 {
@@ -87,19 +88,19 @@ Add this entry to the server's `CRUCIBLE_AUTH_CLIENTS` JSON array while preservi
 }
 ```
 
-The server must expose `{apiBase}/.well-known/oauth-authorization-server` with the configured issuer, authorization/token/revocation endpoints, S256, token authentication method `none`, and authorization-response issuer support. Configure the server's public URL and identity providers according to upstream [authentication operations](https://github.com/MolecularFoundryCrucible/crucible-api/blob/main/docs/hub_auth_operations.md). Upstream rejects using `CRUCIBLE_AUTH_CLIENTS` alongside legacy `HUB_AUTH_ENABLED`; migrate existing Hub registration into the same client list when necessary.
+The server must expose `{apiBase}/.well-known/oauth-authorization-server` with the configured issuer, authorization/token/revocation endpoints, S256, token authentication method `none`, and authorization-response issuer support. Configure the server's public URL and identity providers according to upstream [authentication operations](https://github.com/MolecularFoundryCrucible/crucible-api/blob/main/docs/sign_in_operations.md). Upstream rejects using `CRUCIBLE_AUTH_CLIENTS` alongside legacy `HUB_AUTH_ENABLED`; migrate existing Hub registration into the same client list when necessary.
 
-The public-client contract was checked against crucible-api `ed07f40` and nano-crucible `f45bbb8`. Staging discovery at `https://crucible.lbl.gov/testapi-staging/.well-known/oauth-authorization-server` returned HTTP 200 on 2026-11-10 with public-client PKCE, refresh, and revocation metadata. Registration, domain association, and a live browser round trip still require deployment verification; API-key login remains available.
+The public-client contract was checked against crucible-api 4.3.2 and 4.4.0 and nano-crucible 4.0.1. On 2026-12-14, discovery returned HTTP 200 on both official hosts, and `/oauth/authorize` accepted `crucible-lens` on production with the production callback and on staging with the staging callback. Both hosts served `assetlinks.json` for `gov.lbl.crucible` and the callback page, and neither served `apple-app-site-association`. A live browser round trip still requires deployment verification; API-key login remains available.
 
 ### Android App Links
 
-The application ID is `gov.lbl.crucible`. Serve `https://crucible.lbl.gov/.well-known/assetlinks.json` without redirects, authorizing that package and the SHA-256 signing-certificate fingerprints for the intended distribution. Play App Signing and a locally signed build can have different certificates. The manifest includes the exact OAuth callback path alongside resource links. `MainActivity` uses Android's `singleTask` launch mode to return callbacks to the existing activity and its navigation state; it clears callback data from the retained intent after delivery. Verify installed-app link handling on a device for the certificate being tested.
+The application ID is `gov.lbl.crucible`. Serve `/.well-known/assetlinks.json` on each callback host without redirects, authorizing that package and the SHA-256 signing-certificate fingerprints for the intended distribution. Play App Signing and a locally signed build can have different certificates. The manifest includes the exact OAuth callback path alongside resource links. `MainActivity` uses Android's `singleTask` launch mode to return callbacks to the existing activity and its navigation state; it clears callback data from the retained intent after delivery. Verify installed-app link handling on a device for the certificate being tested.
 
 ### iOS Universal Links
 
-The app declares `applinks:crucible.lbl.gov` in `iosApp/iosApp/CrucibleLens.entitlements`. Set `DEVELOPMENT_TEAM` in `iosApp/project.yml`, regenerate the Xcode project, and enable Associated Domains for the app identifier in the Apple Developer account.
+The app declares `applinks:crucible.lbl.gov` and `applinks:staging.crucible.lbl.gov` in `iosApp/iosApp/CrucibleLens.entitlements`. Set `DEVELOPMENT_TEAM` in `iosApp/project.yml`, regenerate the Xcode project, and enable Associated Domains for the app identifier in the Apple Developer account.
 
-Serve this JSON without redirects at `https://crucible.lbl.gov/.well-known/apple-app-site-association`, replacing `<APPLE_TEAM_ID>` with the same team ID used for signing. The bundle identifier is `crucible.lens`.
+Serve this JSON without redirects at `/.well-known/apple-app-site-association` on both hosts, replacing `<APPLE_TEAM_ID>` with the same team ID used for signing. The bundle identifier is `crucible.lens`.
 
 ```json
 {

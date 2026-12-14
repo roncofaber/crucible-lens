@@ -11,6 +11,7 @@ import io.ktor.client.request.forms.FormDataContent
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
+import io.ktor.http.Url
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -26,7 +27,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class OAuthTest {
-    private val issuer = "https://crucible.lbl.gov/api/v3"
+    private val issuer = "https://crucible.lbl.gov/api/v4"
     private fun metadata() = OAuthMetadata(issuer, "$issuer/oauth/authorize", "$issuer/oauth/token", "$issuer/oauth/revoke", listOf("S256"), listOf("none"), true)
     private fun pending() = PendingOAuthLogin(metadata(), "v".repeat(43), "state-value", 1000)
     private fun callback(state: String = "state-value", iss: String = issuer) = URLBuilder(OAUTH_REDIRECT_URI).apply {
@@ -34,6 +35,22 @@ class OAuthTest {
         parameters.append("iss", iss)
         parameters.append("code", "test-code")
     }.buildString()
+
+    @Test
+    fun stagingSignInUsesTheCallbackRegisteredOnStaging() {
+        val staging = "https://staging.crucible.lbl.gov/api/v4"
+        val login = PendingOAuthLogin(
+            OAuthMetadata(staging, "$staging/oauth/authorize", "$staging/oauth/token", "$staging/oauth/revoke", listOf("S256"), listOf("none"), true),
+            "v".repeat(43), "state-value", 1000
+        )
+        val stagingCallback = callback(iss = staging).replace("https://crucible.lbl.gov", "https://staging.crucible.lbl.gov")
+
+        assertEquals("https://staging.crucible.lbl.gov/lens/oauth/callback", Url(login.authorizationUrl()).parameters["redirect_uri"])
+        assertEquals("test-code", login.codeFromCallback(stagingCallback, 2000))
+        assertFailsWith<IllegalArgumentException> { login.codeFromCallback(callback(iss = staging), 2000) }
+        assertTrue(isOAuthCallback(stagingCallback))
+        assertEquals(OAUTH_REDIRECT_URI, oauthRedirectUri("https://lab.example/api/v4"))
+    }
 
     @Test
     fun pkceMatchesRfc7636VectorAndRandomnessHasEnoughEntropy() {
@@ -69,7 +86,7 @@ class OAuthTest {
             metadata().copy(tokenEndpoint = "https://evil.example/oauth/token"),
             metadata().copy(tokenEndpoint = "$issuer.evil/oauth/token"),
             metadata().copy(tokenEndpoint = "$issuer/oauth/token?x=1"),
-            metadata().copy(revocationEndpoint = "http://crucible.lbl.gov/api/v3/oauth/revoke"),
+            metadata().copy(revocationEndpoint = "http://crucible.lbl.gov/api/v4/oauth/revoke"),
             metadata().copy(includesIssuer = false), metadata().copy(challengeMethods = listOf("plain")),
             metadata().copy(authMethods = listOf("client_secret_basic"))
         )) assertFailsWith<IllegalArgumentException> { bad.validate(issuer) }
@@ -107,6 +124,40 @@ class OAuthTest {
     }
 
     @Test
+    fun stepUpRequiresSameAccountAndKeepsTheSession() = runTest {
+        val fixture = Fixture()
+        fixture.installSession()
+        fixture.prefs.activeAccountId.value = "account-1"
+        fixture.sessions.startLogin(stepUp = true)
+        val url = io.ktor.http.Url(assertIs<BrowserLoginState.Waiting>(fixture.sessions.loginState.value).authorizationUrl)
+        assertEquals("0", url.parameters["max_age"])
+        assertEquals("user-1", url.parameters["required_user"])
+        fixture.sessions.completeLogin(callback(state = url.parameters["state"]!!))
+        assertIs<BrowserLoginState.SignedIn>(fixture.sessions.loginState.value)
+        assertEquals("session", fixture.prefs.oauthSession.value?.sessionId)
+        assertEquals("access-1", fixture.prefs.oauthSession.value?.accessToken)
+        assertEquals("account-1", fixture.prefs.activeAccountId.value)
+        assertEquals(1, fixture.revocations)
+
+        fixture.tokenUser = "someone-else"
+        fixture.sessions.startLogin(stepUp = true)
+        val second = io.ktor.http.Url(assertIs<BrowserLoginState.Waiting>(fixture.sessions.loginState.value).authorizationUrl)
+        fixture.sessions.completeLogin(callback(state = second.parameters["state"]!!))
+        assertIs<BrowserLoginState.Error>(fixture.sessions.loginState.value)
+        assertEquals("access-1", fixture.prefs.oauthSession.value?.accessToken)
+        assertEquals(2, fixture.revocations)
+    }
+
+    @Test
+    fun sessionFromRetiredApiUrlIsRevokedAtItsNewIssuer() = runTest {
+        val fixture = Fixture()
+        fixture.prefs.oauthSession.value = OAuthSession("session", "https://crucible.lbl.gov/api/v3", "access-old", "refresh-old", 1_000_000)
+        assertTrue(fixture.sessions.signOut(revokeAt = "https://crucible.lbl.gov/api/v4/"))
+        assertEquals(1, fixture.revocations)
+        assertNull(fixture.prefs.oauthSession.value)
+    }
+
+    @Test
     fun cancelledLoginCannotExchangeOrPersistACallback() = runTest {
         val fixture = Fixture()
         fixture.sessions.startLogin()
@@ -139,6 +190,9 @@ class OAuthTest {
         fixture.rejectApi = true
         assertIs<ApiResult.Error>(api.service.getProfile())
         assertEquals(listOf<String?>("Bearer access-1", "Bearer access-1", "Bearer access-2"), fixture.apiTokens)
+        assertEquals(2, fixture.refreshes)
+        fixture.requireRecentSignIn = true
+        assertTrue(assertIs<ApiResult.Error>(api.service.getProfile()).recentSignInRequired)
         assertEquals(2, fixture.refreshes)
     }
 
@@ -283,6 +337,8 @@ class OAuthTest {
         var exchanges = 0
         var revocations = 0
         var rejectApi = false
+        var requireRecentSignIn = false
+        var tokenUser = "user-1"
         var rejectRevoke = false
         var tokenError: String? = null
         var tokenStarted: CompletableDeferred<Unit>? = null
@@ -291,10 +347,10 @@ class OAuthTest {
         val engine = MockEngine { request ->
             val json = headersOf(HttpHeaders.ContentType, "application/json")
             when (request.url.encodedPath) {
-                "/api/v3/.well-known/oauth-authorization-server" -> respond(
+                "/api/v4/.well-known/oauth-authorization-server" -> respond(
                     """{"issuer":"$issuer","authorization_endpoint":"$issuer/oauth/authorize","token_endpoint":"$issuer/oauth/token","revocation_endpoint":"$issuer/oauth/revoke","code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],"authorization_response_iss_parameter_supported":true}""", headers = json
                 )
-                "/api/v3/oauth/token" -> {
+                "/api/v4/oauth/token" -> {
                     assertNull(request.headers[HttpHeaders.Authorization])
                     val fields = (request.body as FormDataContent).formData
                     assertEquals(OAUTH_CLIENT_ID, fields["client_id"])
@@ -313,10 +369,10 @@ class OAuthTest {
                     if (tokenError != null) respond("""{"error":"$tokenError"}""", HttpStatusCode.BadRequest, json)
                     else {
                         val n = refreshes + exchanges
-                        respond("""{"access_token":"access-$n","refresh_token":"refresh-$n","token_type":"Bearer","expires_in":3600}""", headers = json)
+                        respond("""{"access_token":"access-$n","refresh_token":"refresh-$n","token_type":"Bearer","expires_in":3600,"user_unique_id":"$tokenUser","auth_time":10}""", headers = json)
                     }
                 }
-                "/api/v3/oauth/revoke" -> {
+                "/api/v4/oauth/revoke" -> {
                     assertNull(request.headers[HttpHeaders.Authorization])
                     val fields = (request.body as FormDataContent).formData
                     assertEquals(OAUTH_CLIENT_ID, fields["client_id"])
@@ -324,9 +380,13 @@ class OAuthTest {
                     revocations++
                     respond("{}", if (rejectRevoke) HttpStatusCode.ServiceUnavailable else HttpStatusCode.OK, json)
                 }
-                "/api/v3/account/profile" -> {
+                "/api/v4/account/profile" -> {
                     apiTokens += request.headers[HttpHeaders.Authorization]
-                    if (rejectApi) respond("{}", HttpStatusCode.Unauthorized, json)
+                    if (requireRecentSignIn) respond(
+                        "{}", HttpStatusCode.Unauthorized,
+                        headersOf(HttpHeaders.WWWAuthenticate, """Bearer error="insufficient_user_authentication", max_age="600"""")
+                    )
+                    else if (rejectApi) respond("{}", HttpStatusCode.Unauthorized, json)
                     else respond("""{"unique_id":"user-1","first_name":"Test","last_name":"User"}""", headers = json)
                 }
                 else -> error("Unexpected request path")
@@ -336,7 +396,7 @@ class OAuthTest {
 
         fun installSession(expired: Boolean = false) {
             prefs.apiKey.value = null
-            prefs.oauthSession.value = OAuthSession("session", issuer, "access-old", "refresh-old", if (expired) 10_000 else 1_000_000)
+            prefs.oauthSession.value = OAuthSession("session", issuer, "access-old", "refresh-old", if (expired) 10_000 else 1_000_000, userUniqueId = "user-1")
         }
     }
 }

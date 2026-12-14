@@ -1,11 +1,12 @@
 package crucible.lens.data.util
 
 import crucible.lens.data.model.Project
+import crucible.lens.data.model.User
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 private fun project(id: String, title: String? = null, lead: String? = null) =
-    Project(uniqueId = "mfid-$id", projectId = id, title = title, projectLeadOrcid = lead)
+    Project(uniqueId = "mfid-$id", projectId = id, title = title, owner = lead?.let { User(uniqueId = it) })
 
 class SyncSuggestionsTest {
 

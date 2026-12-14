@@ -95,8 +95,8 @@ interface AppPreferences {
         const val MAX_HISTORY_ITEMS = 50
         const val PROJECT_TAB_SAMPLES = "SAMPLES"
         const val PROJECT_TAB_DATASETS = "DATASETS"
-        const val DEFAULT_API_BASE_URL = "https://crucible.lbl.gov/api/v3/"
-        const val RETIRED_API_BASE_URL = "https://crucible.lbl.gov/api/v2/"
+        const val DEFAULT_API_BASE_URL = "https://crucible.lbl.gov/api/v4/"
+        val RETIRED_API_BASE_URLS = setOf("https://crucible.lbl.gov/api/v2/", "https://crucible.lbl.gov/api/v3/")
         const val DEFAULT_GRAPH_EXPLORER_URL = "https://crucible.lbl.gov/explore/"
         const val THEME_MODE_SYSTEM = "system"
         const val THEME_MODE_LIGHT = "light"
@@ -108,7 +108,7 @@ interface AppPreferences {
 }
 
 internal fun migrateOfficialApiBaseUrl(url: String): String =
-    if (url.trim().trimEnd('/') + "/" == AppPreferences.RETIRED_API_BASE_URL) {
+    if (url.trim().trimEnd('/') + "/" in AppPreferences.RETIRED_API_BASE_URLS) {
         AppPreferences.DEFAULT_API_BASE_URL
     } else {
         url

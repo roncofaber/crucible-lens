@@ -27,6 +27,7 @@ import androidx.navigation.NavType
 import kotlinx.coroutines.launch
 import crucible.lens.data.preferences.HistoryItem
 import crucible.lens.data.preferences.AppPreferences
+import org.koin.core.parameter.parametersOf
 import crucible.lens.data.preferences.migrateOfficialApiBaseUrl
 import crucible.lens.data.preferences.migratePinnedProjectReferences
 import crucible.lens.data.preferences.migrateSyncedProjectReferences
@@ -141,7 +142,7 @@ fun NavGraph(
     val storedApiBaseUrl by prefs.apiBaseUrl.collectAsStateWithLifecycle()
     val apiBaseUrl = migrateOfficialApiBaseUrl(storedApiBaseUrl)
     val apiKey = oauthSession?.takeIf { it.apiBaseUrl == apiBaseUrl.trimEnd('/') }?.sessionId ?: storedApiKey
-    val isApiV3MigrationPending = apiBaseUrl != storedApiBaseUrl
+    val isApiUrlMigrationPending = apiBaseUrl != storedApiBaseUrl
     val graphExplorerUrl by prefs.graphExplorerUrl.collectAsStateWithLifecycle()
     val themeMode by prefs.themeMode.collectAsStateWithLifecycle()
     val accentColor by prefs.accentColor.collectAsStateWithLifecycle()
@@ -184,8 +185,15 @@ fun NavGraph(
         }
     }
 
+    LaunchedEffect(oauthSession?.apiBaseUrl) {
+        val sessionUrl = oauthSession?.apiBaseUrl ?: return@LaunchedEffect
+        if (sessionUrl + "/" in AppPreferences.RETIRED_API_BASE_URLS) {
+            sessions.signOut(revokeAt = migrateOfficialApiBaseUrl(sessionUrl))
+        }
+    }
+
     LaunchedEffect(storedApiBaseUrl) {
-        if (isApiV3MigrationPending) {
+        if (isApiUrlMigrationPending) {
             repository.invalidateAll()
             PersistentProjectCache.clear(platformCtx)
             prefs.saveApiBaseUrl(apiBaseUrl)
@@ -206,8 +214,8 @@ fun NavGraph(
         }
     }
 
-    LaunchedEffect(apiKey, activeAccountId, isApiV3MigrationPending) {
-        if (!isApiV3MigrationPending && !apiKey.isNullOrBlank() && activeAccountId != null) {
+    LaunchedEffect(apiKey, activeAccountId, isApiUrlMigrationPending) {
+        if (!isApiUrlMigrationPending && !apiKey.isNullOrBlank() && activeAccountId != null) {
             repository.syncAccountPreferences(prefs)
             repository.syncRecentResources(prefs)
         }
@@ -229,8 +237,8 @@ fun NavGraph(
         }
     }
 
-    LaunchedEffect(apiKey, apiBaseUrl, activeAccountId, isApiV3MigrationPending, hasLegacySyncedProjects) {
-        if (isApiV3MigrationPending || hasLegacySyncedProjects) {
+    LaunchedEffect(apiKey, apiBaseUrl, activeAccountId, isApiUrlMigrationPending, hasLegacySyncedProjects) {
+        if (isApiUrlMigrationPending || hasLegacySyncedProjects) {
             viewModel.stopBackgroundSync()
             return@LaunchedEffect
         }
@@ -589,7 +597,11 @@ fun NavGraph(
             ServiceAccountsScreen(
                 viewModel = serviceAccountsViewModel,
                 onBack = navigateBack,
-                onHome = navigateHome
+                onHome = navigateHome,
+                onSignInAgain = {
+                    serviceAccountsViewModel.clearSignInPrompt()
+                    navController.navigate(Screen.BrowserLogin.createRoute(stepUp = true))
+                }
             )
         }
 
@@ -620,14 +632,22 @@ fun NavGraph(
             )
         }
 
-        composable(Screen.BrowserLogin.route) {
+        composable(
+            route = Screen.BrowserLogin.route,
+            arguments = listOf(navArgument("stepUp") { type = NavType.StringType; defaultValue = "false" })
+        ) { backStackEntry ->
+            val stepUp = backStackEntry.savedStateHandle.get<String>("stepUp")?.toBoolean() ?: false
             BrowserLoginScreen(
-                viewModel = koinViewModel(),
+                viewModel = koinViewModel { parametersOf(stepUp) },
                 onBack = navigateBack,
                 onSignedIn = {
-                    apiClient.setApiKey("")
-                    repository.invalidateAll()
-                    showToast(platformCtx, "Signed in")
+                    if (stepUp) {
+                        showToast(platformCtx, "Signed in. Try again to continue.")
+                    } else {
+                        apiClient.setApiKey("")
+                        repository.invalidateAll()
+                        showToast(platformCtx, "Signed in")
+                    }
                     navController.popBackStack()
                 }
             )
@@ -692,7 +712,7 @@ fun NavGraph(
                 viewModel = accountViewModel,
                 onBack = navigateBack,
                 onHome = navigateHome,
-                onNavigateToBrowserLogin = { navController.navigate(Screen.BrowserLogin.route) },
+                onNavigateToBrowserLogin = { navController.navigate(Screen.BrowserLogin.createRoute()) },
                 onAccountCredentialsChanging = {
                     repository.invalidateAll()
                     scope.launch { PersistentProjectCache.clear(platformCtx) }

@@ -31,6 +31,7 @@ import crucible.lens.ui.settings.UserProfileViewModel
 import crucible.lens.ui.settings.ServiceAccountsViewModel
 import crucible.lens.ui.search.SearchViewModel
 import crucible.lens.ui.scanner.ScannerViewModel
+import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
@@ -56,7 +57,7 @@ val appModule = module {
     viewModelOf(::LinkResourceViewModel)
     viewModelOf(::HomeViewModel)
     viewModelOf(::AccountViewModel)
-    viewModelOf(::BrowserLoginViewModel)
+    viewModel { params -> BrowserLoginViewModel(get(), params.get()) }
     viewModelOf(::UserProfileViewModel)
     viewModelOf(::ServiceAccountsViewModel)
     viewModelOf(::SearchViewModel)

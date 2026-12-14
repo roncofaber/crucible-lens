@@ -27,6 +27,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class CrucibleApiServiceCurrentContractTest {
     @Test
@@ -47,9 +48,46 @@ class CrucibleApiServiceCurrentContractTest {
         service.getFilteredSamples(SampleCollectionQuery(resource = ownerQuery))
 
         parameters.forEach {
-            assertEquals("owner-mfid", it["owner_id"])
+            assertEquals("owner-mfid", it["owner_ref"])
             assertFalse("owner_orcid" in it)
         }
+    }
+
+    @Test
+    fun resolveUsersUsesExactUserFilters() = runTest {
+        val requests = mutableListOf<io.ktor.client.request.HttpRequestData>()
+        val engine = MockEngine { request ->
+            requests += request
+            respond(
+                """{"limit":2,"next_cursor":null,"items":[{"unique_id":"0000-0001","username":"alice"}]}""",
+                HttpStatusCode.OK,
+                jsonHeaders()
+            )
+        }
+
+        val result = apiClient(engine).service.resolveUsers(orcids = listOf("0000-0001", "0000-0002", "0000-0001"))
+
+        assertIs<ApiResult.Success<Map<String, crucible.lens.data.model.User?>>>(result)
+        assertEquals("alice", result.data["0000-0001"]?.username)
+        assertEquals(null, result.data["0000-0002"])
+        val request = requests.single()
+        assertEquals(HttpMethod.Get, request.method)
+        assertTrue(request.url.encodedPath.endsWith("/users"))
+        assertEquals(listOf("0000-0001", "0000-0002"), request.url.parameters.getAll("unique_id"))
+    }
+
+    @Test
+    fun projectOwnerReadsResponsesAndCachesThatStoredLead() {
+        val json = Json { ignoreUnknownKeys = true }
+        val response = json.decodeFromString<crucible.lens.data.model.Project>(
+            """{"unique_id":"p","project_id":"a","owner":{"unique_id":"u1"},"lead":{"unique_id":"u1"}}"""
+        )
+        val cached = json.decodeFromString<crucible.lens.data.model.Project>(
+            """{"unique_id":"p","project_id":"a","project_lead_orcid":"u1","lead":{"unique_id":"u1"}}"""
+        )
+
+        assertEquals("u1", response.leadUniqueId)
+        assertEquals("u1", cached.leadUniqueId)
     }
 
     @Test

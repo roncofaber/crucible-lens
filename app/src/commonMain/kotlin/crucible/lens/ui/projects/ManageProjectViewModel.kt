@@ -341,11 +341,10 @@ class ManageProjectViewModel(
         }
     }
 
-    // ORCID (Project.projectLeadOrcid) is the source of truth for identity, not username —
-    // usernames can be absent or stale, while ORCID is the account's unique, unchanging id.
+    // The lead's unique ID is the identity, not the username, which can be absent or stale.
     private fun isCurrentUserLead(project: Project): Boolean {
         val orcid = currentUserOrcid ?: return false
-        return project.projectLeadOrcid == orcid || project.lead?.uniqueId == orcid
+        return project.leadUniqueId == orcid
     }
 
     private fun currentUserRole(project: Project, members: List<User>, isLead: Boolean): ProjectMemberRole? {
@@ -530,7 +529,7 @@ class ManageProjectViewModel(
             try {
                 when (val result = apiClient.service.searchUsers(query)) {
                     is ApiResult.Success -> {
-                        val currentLead = (_state.value as? ManageProjectState.Loaded)?.project?.projectLeadOrcid
+                        val currentLead = (_state.value as? ManageProjectState.Loaded)?.project?.leadUniqueId
                         updateLeadershipDraft {
                             it.copy(results = result.data.filter { user -> user.uniqueId != null && user.uniqueId != currentLead }, isSearching = false)
                         }
@@ -588,8 +587,7 @@ class ManageProjectViewModel(
                         val loaded = _state.value as? ManageProjectState.Loaded
                         if (loaded != null) {
                             val project = loaded.project.copy(
-                                projectLeadOrcid = result.data.newOwner.uniqueId,
-                                lead = result.data.newOwner,
+                                owner = result.data.newOwner,
                                 capabilities = loaded.project.capabilities.takeUnless { loaded.isLead }
                             )
                             val members = if (result.data.newOwner.uniqueId != null && loaded.members.none { it.uniqueId == result.data.newOwner.uniqueId }) {
@@ -758,7 +756,7 @@ class ManageProjectViewModel(
 
     fun confirmRemove(user: User) {
         val loaded = _state.value as? ManageProjectState.Loaded ?: return
-        if (!loaded.canTransfer || user.uniqueId == loaded.project.projectLeadOrcid) return
+        if (!loaded.canTransfer || user.uniqueId == loaded.project.leadUniqueId) return
         _removeMemberError.value = null
         _pendingRemove.value = user
     }

@@ -248,6 +248,7 @@ private fun AccessGrantRow(grant: AccessGrant, editable: Boolean, onEdit: () -> 
 internal fun AddAccessDialog(
     state: AddAccessState,
     allowedRoles: List<ResourceGrantRole>,
+    candidateTypes: List<AccessCandidateType> = AccessCandidateType.entries,
     onTypeChange: (AccessCandidateType) -> Unit,
     onQueryChange: (String) -> Unit,
     onRetrySearch: () -> Unit,
@@ -261,8 +262,8 @@ internal fun AddAccessDialog(
         title = { Text("Grant access") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccessCandidateType.entries.forEach { type ->
+                if (candidateTypes.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    candidateTypes.forEach { type ->
                         FilterChip(
                             selected = state.candidateType == type,
                             onClick = { onTypeChange(type) },
@@ -370,7 +371,7 @@ internal fun grantName(grant: AccessGrant): String = grant.displayName ?: grant.
 internal fun principalIcon(type: AccessPrincipalType): AppIconToken = when (type) {
     AccessPrincipalType.User, AccessPrincipalType.ServiceAccount -> AppIcons.Person
     AccessPrincipalType.Project -> AppIcons.Project
-    AccessPrincipalType.Instrument -> AppIcons.Instrument
+    AccessPrincipalType.Instrument, AccessPrincipalType.InstrumentMembers -> AppIcons.Instrument
     AccessPrincipalType.Public -> AppIcons.Public
     AccessPrincipalType.System, AccessPrincipalType.Unknown -> AppIcons.ManageMembers
 }

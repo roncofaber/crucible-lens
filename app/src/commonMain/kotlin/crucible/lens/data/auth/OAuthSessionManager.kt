@@ -36,15 +36,20 @@ class OAuthSessionManager(
         it.sessionId != blockedSessionId && it.apiBaseUrl == prefs.apiBaseUrl.value.trim().trimEnd('/')
     }
 
-    suspend fun startLogin() {
+    suspend fun startLogin(stepUp: Boolean = false) {
         cancelLogin()
         val attempt = generation.value
         val apiUrl = prefs.apiBaseUrl.value
         _loginState.value = BrowserLoginState.Starting
         try {
+            val stepUpUser = if (stepUp) {
+                requireNotNull(session?.let { it.userUniqueId ?: prefs.userProfile.value?.uniqueId }) {
+                    "Sign in with your browser to continue."
+                }
+            } else null
             val metadata = oauth.discover(apiUrl)
             if (generation.value != attempt || prefs.apiBaseUrl.value != apiUrl) return
-            val login = PendingOAuthLogin(metadata, secureOAuthValue(), secureOAuthValue(), now())
+            val login = PendingOAuthLogin(metadata, secureOAuthValue(), secureOAuthValue(), now(), stepUpUser)
             pending = login
             _loginState.value = BrowserLoginState.Waiting(login.authorizationUrl())
         } catch (error: CancellationException) {
@@ -71,7 +76,12 @@ class OAuthSessionManager(
         try {
             val code = login.codeFromCallback(callback, now())
             withContext(NonCancellable) {
-                val tokens = oauth.exchange(login, code, now())
+                val exchanged = oauth.exchange(login, code, now())
+                if (login.stepUpUser != null) {
+                    completeStepUp(login, exchanged, attempt)
+                    return@withContext
+                }
+                val tokens = exchanged
                 var replaced: OAuthSession? = null
                 val saved = try {
                     tokenMutex.withLock {
@@ -99,6 +109,23 @@ class OAuthSessionManager(
         } catch (error: Exception) {
             if (generation.value == attempt) _loginState.value = BrowserLoginState.Error(loginError(error))
         }
+    }
+
+    private suspend fun completeStepUp(login: PendingOAuthLogin, exchanged: OAuthSession, attempt: Long) {
+        val replaced = try {
+            login.verifyStepUp(exchanged)
+            tokenMutex.withLock {
+                val current = session?.takeIf { it.apiBaseUrl == exchanged.apiBaseUrl && generation.value == attempt }
+                    ?: throw OAuthFailure(message = "Your session has ended. Please sign in again.")
+                prefs.saveOAuthSession(exchanged.rebound(sessionId = current.sessionId))
+                current
+            }
+        } catch (error: Exception) {
+            oauth.revoke(exchanged)
+            throw error
+        }
+        if (generation.value == attempt) _loginState.value = BrowserLoginState.SignedIn
+        oauth.revoke(replaced)
     }
 
     suspend fun accessToken(sessionId: String, apiBaseUrl: String, rejectedToken: String? = null): String = tokenMutex.withLock {
@@ -142,7 +169,7 @@ class OAuthSessionManager(
                 it.apiBaseUrl == prefs.apiBaseUrl.value.trimEnd('/')
         } ?: throw OAuthFailure(message = "Your session has ended. Please sign in again.")
 
-    suspend fun signOut(): Boolean {
+    suspend fun signOut(revokeAt: String? = null): Boolean {
         cancelLogin()
         sessionGeneration.value += 1
         blockedSessionId = prefs.oauthSession.value?.sessionId
@@ -153,7 +180,7 @@ class OAuthSessionManager(
                 prefs.deactivateAccount()
                 value
             }
-            previous?.let { oauth.revoke(it) } ?: true
+            previous?.let { oauth.revoke(if (revokeAt == null) it else it.movedTo(normalizedIssuer(revokeAt))) } ?: true
         }
     }
 

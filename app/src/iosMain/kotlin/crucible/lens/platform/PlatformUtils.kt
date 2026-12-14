@@ -23,6 +23,8 @@ actual fun openUrl(context: PlatformContext, url: String) {
 
 actual fun openInBrowser(context: PlatformContext, url: String) = openUrl(context, url)
 
+actual fun openSignInPage(context: PlatformContext, url: String) = openUrl(context, url)
+
 actual fun openAppSettings(context: PlatformContext) = openUrl(context, UIApplicationOpenSettingsURLString)
 
 actual fun shareText(context: PlatformContext, text: String, subject: String) {

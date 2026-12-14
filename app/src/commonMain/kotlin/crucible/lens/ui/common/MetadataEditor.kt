@@ -245,8 +245,12 @@ sealed class MetadataWrite {
  */
 fun diffMetadataWrite(original: JsonObject, edited: JsonObject): MetadataWrite? {
     if (original == edited) return null
-    val deletedKeys = original.keys - edited.keys
-    if (deletedKeys.isNotEmpty()) return MetadataWrite.Replace(edited)
+    if (removesKeys(original, edited)) return MetadataWrite.Replace(edited)
     val changed = edited.filterKeys { key -> edited.getValue(key) != original[key] }
     return if (changed.isEmpty()) null else MetadataWrite.Merge(JsonObject(changed))
+}
+
+private fun removesKeys(original: JsonObject, edited: JsonObject): Boolean = original.any { (key, value) ->
+    val replacement = edited[key]
+    replacement == null || (value is JsonObject && replacement is JsonObject && removesKeys(value, replacement))
 }

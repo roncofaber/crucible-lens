@@ -168,13 +168,11 @@ fun ProjectDetailScreen(
         else viewModel.clearJoinRequestStatus()
     }
 
-    // Pending-request dot on the overflow menu, for the project's lead only — same
-    // ORCID-based lead check ManageProjectViewModel uses (project.lead is member-only-populated,
-    // projectLeadOrcid always is). The count itself comes from CrucibleRepository's cache,
+    // Pending-request dot on the overflow menu, for the project's lead only - the same lead check
+    // ManageProjectViewModel uses. The count itself comes from CrucibleRepository's cache,
     // populated by DataSyncManager's background sync (see dev/architecture.md); no fetch is
     // triggered from here, this only renders whatever's already known.
-    val isCurrentUserLead = currentUserOrcid != null &&
-        (project?.projectLeadOrcid == currentUserOrcid || project?.lead?.uniqueId == currentUserOrcid)
+    val isCurrentUserLead = currentUserOrcid != null && project?.leadUniqueId == currentUserOrcid
     val pendingCountKey = projectSlug ?: projectReference
     val pendingRequestCount by repository.observePendingJoinRequestCount(pendingCountKey)
         .collectAsStateWithLifecycle(initialValue = repository.getCachedPendingJoinRequestCount(pendingCountKey))
@@ -281,7 +279,7 @@ fun ProjectDetailScreen(
                 onBack = onBack,
                 onTitleClick = onManageProject,
                 expandedContent = {
-                    val lead = project?.lead
+                    val lead = project?.owner
                     val org = project?.organization?.takeIf { it.isNotBlank() }
                     val memberCount = members?.size
                     val activityDate = project?.lastActivityAt?.let { formatDateTime(it).substringBefore(" · ") }

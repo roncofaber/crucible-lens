@@ -140,9 +140,9 @@ internal fun SampleDetailsCard(
                                 onClick = { onUserClick(sample.owner.username) }
                             )
                         }
-                        sample.ownerOrcid != null -> ClickableInfoRow(
-                            icon = AppIcons.User, label = "Owner", value = sample.ownerOrcid,
-                            onClick = { onUserClick(sample.ownerOrcid) }
+                        sample.owner?.uniqueId != null -> ClickableInfoRow(
+                            icon = AppIcons.User, label = "Owner", value = sample.owner.uniqueId,
+                            onClick = { onUserClick(sample.owner.uniqueId) }
                         )
                         else -> InfoRow(icon = AppIcons.User, label = "Owner", value = "None")
                     }

@@ -429,7 +429,7 @@ fun ManageProjectScreen(
                             assignableRolesFor = s::assignableRolesFor,
                             memberRoleState = memberRoleState,
                             isEditingRoles = isEditingMemberRoles,
-                            leadOrcid = s.project.projectLeadOrcid,
+                            leadOrcid = s.project.leadUniqueId,
                             onAddMember = { viewModel.showAddMemberSheet() },
                             onEditingRolesChange = { editing ->
                                 isEditingMemberRoles = editing
@@ -457,7 +457,7 @@ private fun ProjectInfoCard(project: Project, onUserClick: (String) -> Unit = {}
             InfoRow(icon = AppIcons.Project, label = "Title", value = project.title ?: "—")
             InfoRow(icon = AppIcons.Business, label = "Organization", value = project.organization ?: "—")
             InfoRow(icon = AppIcons.Category, label = "Status", value = project.status?.replaceFirstChar { it.uppercase() } ?: "Not available")
-            val lead = project.lead
+            val lead = project.owner
             val leadDisplay = lead?.let { userDisplayName(it) } ?: "—"
             val leadIdentifier = lead?.username ?: lead?.uniqueId
             if (leadIdentifier != null) {

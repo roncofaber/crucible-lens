@@ -308,7 +308,6 @@ fun CreateDatasetScreen(
                             projectId = selectedProjectId.takeIf { selectedProject == null },
                             projectMfid = selectedProject?.uniqueId,
                             measurement = measurement.trim().ifBlank { null },
-                            instrumentName = instrumentName.trim().ifBlank { null }.takeIf { instrumentMfid == null },
                             instrumentId = instrumentId.takeIf { instrumentMfid == null },
                             instrumentMfid = instrumentMfid,
                             sessionName = sessionName.trim().ifBlank { null },
@@ -320,7 +319,8 @@ fun CreateDatasetScreen(
                         metadata = metadata
                     )
                 },
-                enabled = name.isNotBlank() && !selectedProjectId.isNullOrBlank() && !isSaving,
+                enabled = name.isNotBlank() && !selectedProjectId.isNullOrBlank() && !isSaving &&
+                    (instrumentName.isBlank() || instrumentMfid != null || instrumentId != null),
                 modifier = Modifier.fillMaxWidth().height(52.dp)
             ) {
                 if (isSaving) {

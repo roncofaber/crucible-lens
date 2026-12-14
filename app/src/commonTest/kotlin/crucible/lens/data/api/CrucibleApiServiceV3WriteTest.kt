@@ -64,13 +64,12 @@ class CrucibleApiServiceV3WriteTest {
     @Test
     fun v3InstrumentReferencesDeserializeFromDatasetsAndInstruments() {
         val dataset = Json.decodeFromString<Dataset>(
-            """{"unique_id":"dataset-a","instrument_id":"legacy-instrument","instrument_name":"Legacy instrument","project_id":"legacy-project","instrument":{"unique_id":"instrument-mfid","instrument_id":"instrument-a","instrument_name":"Current instrument"},"project":{"unique_id":"project-mfid","project_id":"project-a","title":"Current project"}}"""
+            """{"unique_id":"dataset-a","instrument":{"unique_id":"instrument-mfid","instrument_id":"instrument-a","instrument_name":"Current instrument"},"project":{"unique_id":"project-mfid","project_id":"project-a","title":"Current project"}}"""
         )
         val instrument = Json.decodeFromString<Instrument>(
-            """{"unique_id":"instrument-mfid","instrument_id":"instrument-a","instrument_name":"Instrument","owner_orcid":"owner-a","owner":{"unique_id":"owner-a","username":"alice"},"status":"maintenance"}"""
+            """{"unique_id":"instrument-mfid","instrument_id":"instrument-a","instrument_name":"Instrument","owner":{"unique_id":"owner-a","username":"alice"},"status":"maintenance"}"""
         )
 
-        assertEquals("legacy-instrument", dataset.instrumentId)
         assertEquals("Current instrument", dataset.resolvedInstrumentName)
         assertEquals("instrument-mfid", dataset.resolvedInstrumentReference)
         assertEquals("instrument-a", dataset.resolvedInstrumentId)
@@ -78,29 +77,15 @@ class CrucibleApiServiceV3WriteTest {
         assertEquals("project-mfid", dataset.resolvedProjectReference)
         assertEquals("project-a", dataset.resolvedProjectId)
         assertEquals("instrument-a", instrument.instrumentId)
-        assertEquals("owner-a", instrument.ownerOrcid)
+        assertEquals("owner-a", instrument.ownerUniqueId)
         assertEquals("alice", instrument.owner?.username)
         assertEquals("maintenance", instrument.status)
     }
 
     @Test
-    fun datasetReferenceAccessorsFallBackToLegacyFields() {
-        val dataset = Json.decodeFromString<Dataset>(
-            """{"unique_id":"dataset-a","instrument_id":"instrument-a","instrument_name":"Instrument","project_id":"project-a"}"""
-        )
-
-        assertEquals("Instrument", dataset.resolvedInstrumentName)
-        assertEquals("instrument-a", dataset.resolvedInstrumentReference)
-        assertEquals("instrument-a", dataset.resolvedInstrumentId)
-        assertEquals("project-a", dataset.resolvedProjectName)
-        assertEquals("project-a", dataset.resolvedProjectReference)
-        assertEquals("project-a", dataset.resolvedProjectId)
-    }
-
-    @Test
     fun sampleProjectReferenceAndScopedRelationDeserialize() {
         val sample = Json.decodeFromString<crucible.lens.data.model.Sample>(
-            """{"unique_id":"sample-a","project_id":"legacy-project","project":{"unique_id":"project-mfid","project_id":"project-a","title":"Current project"},"project_relation":"shared"}"""
+            """{"unique_id":"sample-a","project":{"unique_id":"project-mfid","project_id":"project-a","title":"Current project"},"project_relation":"shared"}"""
         )
 
         assertEquals("Current project", sample.resolvedProjectName)
@@ -211,7 +196,7 @@ class CrucibleApiServiceV3WriteTest {
             assertEquals("/api/resources/project-mfid/transfer_ownership", request.url.encodedPath)
             confirmations += request.url.parameters["confirm"]
             respond(
-                content = """{"resource_id":"project-mfid","previous_owner":{"unique_id":"owner-a","username":"alice"},"new_owner":{"unique_id":"owner-b","username":"bob"}}""",
+                content = """{"resource_mfid":"project-mfid","previous_owner":{"unique_id":"owner-a","username":"alice"},"new_owner":{"unique_id":"owner-b","username":"bob"}}""",
                 status = HttpStatusCode.OK,
                 headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
             )
@@ -225,7 +210,7 @@ class CrucibleApiServiceV3WriteTest {
         val preview = apiClient.service.transferResourceOwnership("project-mfid", "owner-b")
         val confirmed = apiClient.service.transferResourceOwnership("project-mfid", "owner-b", confirm = true)
 
-        assertEquals("{\"new_owner\":\"owner-b\"}", requestJson)
+        assertEquals("{\"new_owner_ref\":\"owner-b\"}", requestJson)
         assertEquals(listOf(null, "true"), confirmations)
         assertEquals("owner-a", assertIs<ApiResult.Success<TransferOwnershipResponse>>(preview).data.previousOwner?.uniqueId)
         assertEquals("owner-b", assertIs<ApiResult.Success<TransferOwnershipResponse>>(confirmed).data.newOwner.uniqueId)

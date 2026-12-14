@@ -6,8 +6,6 @@ import crucible.lens.data.api.ApiClient
 import crucible.lens.data.api.ApiResult
 import crucible.lens.data.api.ResourceKind
 import crucible.lens.data.model.AccessGrant
-import crucible.lens.data.model.AccessPrincipalKind
-import crucible.lens.data.model.AccessPrincipalType
 import crucible.lens.data.model.Instrument
 import crucible.lens.data.model.InstrumentStatus
 import crucible.lens.data.model.InstrumentUpdateRequest
@@ -50,11 +48,12 @@ sealed class InstrumentManageState {
         val canManageAccess: Boolean get() = instrument.capabilities?.canManageAccess == true
         val canChangeStatus: Boolean get() = instrument.capabilities?.canChangeStatus == true
         val canTransfer: Boolean get() = instrument.capabilities.allowsTransfer(isOwner)
-        val allowedGrantRoles: List<ResourceGrantRole> get() = allowedGrantRoles(instrument.capabilities?.maxGrantRole)
+        val allowedGrantRoles: List<ResourceGrantRole>
+            get() = allowedGrantRoles(instrument.capabilities?.maxGrantRole).filterNot { it == ResourceGrantRole.Contributor }
         val members: List<AccessGrant>
             get() = instrument.members
                 .orEmpty()
-                .filterNot { it.principalType == AccessPrincipalType.Public }
+                .map { it.asAccessGrant() }
                 .sortedWith(accessGrantComparator)
     }
     data class Error(val message: String) : InstrumentManageState()
@@ -445,13 +444,11 @@ class ManageInstrumentViewModel(
         val candidate = current.selected ?: return
         if (current.isSaving) return
         _memberAddState.value = current.copy(isSaving = true, saveError = null)
-        val kind = when (current.candidateType) {
-            AccessCandidateType.User -> AccessPrincipalKind.Users
-            AccessCandidateType.Project -> AccessPrincipalKind.Projects
-        }
         viewModelScope.launch {
             try {
-                when (val result = repository.setResourceAccess(instrumentId, kind, candidate.requestReference, current.role)) {
+                when (val result = repository.changeInstrumentMember(instrumentId) {
+                    setInstrumentMember(instrumentId, candidate.requestReference, current.role.name.lowercase(), add = true)
+                }) {
                     is ApiResult.Success -> {
                         syncInstrumentFromCache()
                         _memberAddState.value = null
@@ -487,12 +484,13 @@ class ManageInstrumentViewModel(
 
     fun saveEditedMemberGrant() {
         val current = _memberEditState.value ?: return
-        val target = accessGrantMutationTarget(current.grant) ?: return
         if (current.isSaving) return
         _memberEditState.value = current.copy(isSaving = true, error = null)
         viewModelScope.launch {
             try {
-                when (val result = repository.setResourceAccess(instrumentId, target.kind, target.principal, current.role)) {
+                when (val result = repository.changeInstrumentMember(instrumentId) {
+                    setInstrumentMember(instrumentId, current.grant.principalId, current.role.name.lowercase(), add = false)
+                }) {
                     is ApiResult.Success -> {
                         syncInstrumentFromCache()
                         _memberEditState.value = null
@@ -529,7 +527,9 @@ class ManageInstrumentViewModel(
         _memberRemoveState.value = current.copy(isRemoving = true, error = null)
         viewModelScope.launch {
             try {
-                when (val result = repository.revokeResourceAccess(instrumentId, current.grant)) {
+                when (val result = repository.changeInstrumentMember(instrumentId) {
+                    removeInstrumentMember(instrumentId, current.grant.principalId)
+                }) {
                     is ApiResult.Success -> {
                         syncInstrumentFromCache()
                         _memberRemoveState.value = null
@@ -784,7 +784,7 @@ class ManageInstrumentViewModel(
             try {
                 when (val result = apiClient.service.searchUsers(query)) {
                     is ApiResult.Success -> updateOwnershipDraft {
-                        val ownerId = (_state.value as? InstrumentManageState.Loaded)?.instrument?.ownerOrcid
+                        val ownerId = (_state.value as? InstrumentManageState.Loaded)?.instrument?.ownerUniqueId
                         it.copy(results = result.data.filter { user -> user.uniqueId != null && user.uniqueId != ownerId }, isSearching = false)
                     }
                     is ApiResult.Error -> updateOwnershipDraft { it.copy(isSearching = false, searchError = "Search failed (${result.code})") }
@@ -838,7 +838,6 @@ class ManageInstrumentViewModel(
                             setLoaded(refreshed)
                         } else if (loaded != null) {
                             val updatedInstrument = loaded.instrument.copy(
-                                ownerOrcid = result.data.newOwner.uniqueId,
                                 owner = result.data.newOwner,
                                 capabilities = loaded.instrument.capabilities.takeUnless { loaded.isOwner },
                                 role = loaded.instrument.role.takeUnless { loaded.isOwner }
@@ -927,7 +926,7 @@ class ManageInstrumentViewModel(
     }
 
     private fun setLoaded(instrument: Instrument) {
-        _state.value = InstrumentManageState.Loaded(instrument, instrument.ownerOrcid == currentUserId)
+        _state.value = InstrumentManageState.Loaded(instrument, instrument.ownerUniqueId == currentUserId)
     }
 
     private fun renameError(code: Int): String = when (code) {

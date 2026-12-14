@@ -1,6 +1,7 @@
 package crucible.lens.data.cache
 
 import crucible.lens.data.model.Dataset
+import crucible.lens.data.model.ProjectReference
 import crucible.lens.data.model.Sample
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -159,7 +160,7 @@ class PersistentProjectCacheTest {
                     projectMfid = "mfid-project-a",
                     projectSlug = "project-a",
                     synchronizedAt = 2000L,
-                    samples = listOf(Sample(uniqueId = "wrong", projectId = "project-b"))
+                    samples = listOf(Sample(uniqueId = "wrong", project = ProjectReference("mfid-" + "project-b", "project-b")))
                 )
             )
         }
@@ -168,8 +169,8 @@ class PersistentProjectCacheTest {
     private fun projectContent(projectId: String) = CachedProjectContent(
         projectMfid = "mfid-$projectId",
         projectSlug = projectId,
-        samples = listOf(Sample(uniqueId = "sample-$projectId", projectId = projectId)),
-        datasets = listOf(Dataset(uniqueId = "dataset-$projectId", projectId = projectId)),
+        samples = listOf(Sample(uniqueId = "sample-$projectId", project = ProjectReference("mfid-" + projectId, projectId))),
+        datasets = listOf(Dataset(uniqueId = "dataset-$projectId", project = ProjectReference("mfid-" + projectId, projectId))),
         cachedAt = 1234L
     )
 }

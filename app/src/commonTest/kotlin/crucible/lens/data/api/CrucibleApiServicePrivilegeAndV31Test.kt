@@ -152,9 +152,10 @@ class CrucibleApiServicePrivilegeAndV31Test {
                           },
                           "members": [
                             {
-                              "principal_type": "user",
-                              "principal_id": "0000-0002-1825-0097",
-                              "permission": "admin"
+                              "unique_id": "0000-0002-1825-0097",
+                              "first_name": "Ada",
+                              "last_name": "Lovelace",
+                              "role": "admin"
                             }
                           ]
                         }
@@ -188,8 +189,9 @@ class CrucibleApiServicePrivilegeAndV31Test {
         assertEquals("2026-10-14T15:30:00Z", instrument.lastActivityAt)
         assertEquals(true, instrument.capabilities?.canDelete)
         assertEquals(1, instrument.members?.size)
-        assertEquals(AccessPrincipalType.User, instrument.members?.first()?.principalType)
-        assertEquals(AccessPermission.Admin, instrument.members?.first()?.permission)
+        val member = instrument.members?.first()?.asAccessGrant()
+        assertEquals(AccessPrincipalType.User, member?.principalType)
+        assertEquals(AccessPermission.Admin, member?.permission)
     }
 
     @Test
@@ -239,7 +241,7 @@ class CrucibleApiServicePrivilegeAndV31Test {
             confirm = true
         )
         assertTrue(transferResult is ApiResult.Success)
-        assertEquals("01j9sample0000000000000000", transferResult.data.resolvedResourceMfid)
+        assertEquals("01j9sample0000000000000000", transferResult.data.resourceMfid)
         assertNotNull(transferResult.data.resourceMfid)
 
         val moveResult = apiClient.service.reassignResourceProject(

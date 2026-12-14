@@ -57,6 +57,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="crucible.lbl.gov" android:path="/lens/oauth/callback" />
+                <data android:scheme="https" android:host="staging.crucible.lbl.gov" android:path="/lens/oauth/callback" />
             </intent-filter>
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />

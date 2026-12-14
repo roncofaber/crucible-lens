@@ -133,7 +133,7 @@ class ApiClient private constructor(engine: HttpClientEngine?, private val sessi
             val token = manager.accessToken(sessionId, issuer)
             request.headers[HttpHeaders.Authorization] = "Bearer $token"
             val response = execute(request)
-            if (response.response.status == HttpStatusCode.Unauthorized) {
+            if (response.response.status == HttpStatusCode.Unauthorized && !response.response.requiresRecentSignIn()) {
                 val renewed = manager.accessToken(sessionId, issuer, rejectedToken = token)
                 request.headers[HttpHeaders.Authorization] = "Bearer $renewed"
                 execute(request)

@@ -155,9 +155,9 @@ internal fun DatasetDetailsCard(
                                 onClick = { onUserClick(dataset.owner.username) }
                             )
                         }
-                        dataset.ownerOrcid != null -> ClickableInfoRow(
-                            icon = AppIcons.User, label = "Owner", value = dataset.ownerOrcid,
-                            onClick = { onUserClick(dataset.ownerOrcid) }
+                        dataset.owner?.uniqueId != null -> ClickableInfoRow(
+                            icon = AppIcons.User, label = "Owner", value = dataset.owner.uniqueId,
+                            onClick = { onUserClick(dataset.owner.uniqueId) }
                         )
                         else -> InfoRow(icon = AppIcons.User, label = "Owner", value = "None")
                     }

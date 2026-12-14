@@ -61,7 +61,7 @@ data class SearchFilters(
     val isActive: Boolean get() = activeCount > 0
     val activeCount: Int get() = listOf(
         projectId, ownerId, createdAfter, createdBefore, modifiedAfter, modifiedBefore,
-        measurement, instrumentMfid.ifBlank { instrumentName }, dataFormat, sessionName, keyword, dataType, sampleType
+        measurement, instrumentMfid, dataFormat, sessionName, keyword, dataType, sampleType
     ).count { it.isNotBlank() } + listOf(
         ownedByMe, projectMissing, measurementMissing, instrumentMissing,
         dataFormatMissing, sessionNameMissing, sampleTypeMissing
@@ -98,7 +98,6 @@ fun SearchFilters.toDatasetCollectionQuery(
     resource = toResourceCollectionQuery(sortState),
     measurement = measurement.ifBlank { null },
     instrumentMfid = instrumentMfid?.ifBlank { null } ?: this.instrumentMfid.ifBlank { null },
-    instrumentName = if (instrumentMfid.isNullOrBlank() && this.instrumentMfid.isBlank()) instrumentName.ifBlank { null } else null,
     dataFormat = dataFormat.ifBlank { null },
     sessionName = sessionName.ifBlank { null },
     keyword = keyword.ifBlank { null },
@@ -400,7 +399,10 @@ fun FilterSheet(
 
             // ── Apply ─────────────────────────────────────────────────────────
             Button(
-                onClick = { onApply(local); onDismiss() },
+                onClick = {
+                    onApply(if (local.instrumentMfid.isBlank()) local.copy(instrumentName = "") else local)
+                    onDismiss()
+                },
                 modifier = Modifier.fillMaxWidth().height(52.dp)
             ) {
                 AppIcon(AppIcons.Filter, modifier = Modifier.size(18.dp))

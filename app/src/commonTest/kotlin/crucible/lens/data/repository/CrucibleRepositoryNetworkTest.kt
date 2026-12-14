@@ -2,16 +2,13 @@ package crucible.lens.data.repository
 
 import crucible.lens.data.api.ApiClient
 import crucible.lens.data.api.ApiResult
-import crucible.lens.data.model.AccessGrant
-import crucible.lens.data.model.AccessPermission
-import crucible.lens.data.model.AccessPrincipalKind
+import crucible.lens.data.model.AccessGroupMember
 import crucible.lens.data.model.AccessPrincipalType
 import crucible.lens.data.model.DeletionReviewDecision
 import crucible.lens.data.model.Instrument
 import crucible.lens.data.model.InstrumentAffiliation
 import crucible.lens.data.model.InstrumentStatus
 import crucible.lens.data.model.Project
-import crucible.lens.data.model.ResourceGrantRole
 import crucible.lens.data.model.Sample
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -252,17 +249,23 @@ class CrucibleRepositoryNetworkTest {
     }
 
     @Test
-    fun instrumentMemberGrantMutationUpdatesCachedInstrumentMembersAndInvalidatesLists() = runTest {
+    fun instrumentMemberMutationUsesMemberRoutesAndUpdatesCachedMembers() = runTest {
         val mfid = "01k4abcdefghjkmnpqrstvwxyz"
         val engine = MockEngine { request ->
             when {
                 request.url.encodedPath.endsWith("/instruments") -> respondJson(
                     """{"total":1,"limit":1000,"offset":0,"items":[{"unique_id":"$mfid","instrument_id":"inst-1","instrument_name":"Inst 1","status":"active"}]}"""
                 )
-                request.method == io.ktor.http.HttpMethod.Put -> respondJson(
-                    """{"principal_id":"0000-0002","principal_type":"user","permission":"editor","display_name":"Bob","slug":"@bob"}"""
+                request.url.encodedPath.endsWith("/instruments/$mfid/users/bob") && request.method == io.ktor.http.HttpMethod.Post -> {
+                    assertEquals("editor", request.url.parameters["role"])
+                    respondJson(
+                        """[{"unique_id":"0000-0001","first_name":"Alice","last_name":"A","role":"admin"},{"unique_id":"0000-0002","username":"bob","first_name":"Bob","last_name":"B","role":"editor"}]"""
+                    )
+                }
+                request.url.encodedPath.endsWith("/instruments/$mfid/users/0000-0002") && request.method == io.ktor.http.HttpMethod.Delete -> respondJson(
+                    """[{"unique_id":"0000-0001","first_name":"Alice","last_name":"A","role":"admin"}]"""
                 )
-                else -> respondJson("", HttpStatusCode.NoContent)
+                else -> error("Unexpected ${request.method.value} ${request.url.encodedPath}")
             }
         }
         val repository = repositoryWith(engine)
@@ -272,32 +275,15 @@ class CrucibleRepositoryNetworkTest {
                 uniqueId = mfid,
                 instrumentId = "inst-1",
                 instrumentName = "Inst 1",
-                members = listOf(
-                    AccessGrant(
-                        principalId = "0000-0001",
-                        principalType = AccessPrincipalType.User,
-                        permission = AccessPermission.Owner,
-                        displayName = "Alice"
-                    )
-                )
+                members = listOf(AccessGroupMember(uniqueId = "0000-0001", firstName = "Alice", lastName = "A", role = "admin"))
             )
         )
 
-        val addResult = repository.setResourceAccess(
-            resourceMfid = mfid,
-            kind = AccessPrincipalKind.Users,
-            principal = "0000-0002",
-            permission = ResourceGrantRole.Editor
-        )
-        assertIs<ApiResult.Success<AccessGrant>>(addResult)
+        assertIs<ApiResult.Success<*>>(repository.changeInstrumentMember(mfid) { setInstrumentMember(mfid, "bob", "editor", add = true) })
         assertEquals(2, repository.getCachedInstrument(mfid)?.members?.size)
         assertNull(repository.getCachedInstruments(InstrumentStatus.Active, InstrumentAffiliation.Maintainer))
 
-        val revokeResult = repository.revokeResourceAccess(
-            resourceMfid = mfid,
-            grant = addResult.data
-        )
-        assertIs<ApiResult.Success<Unit>>(revokeResult)
+        assertIs<ApiResult.Success<*>>(repository.changeInstrumentMember(mfid) { removeInstrumentMember(mfid, "0000-0002") })
         assertEquals(1, repository.getCachedInstrument(mfid)?.members?.size)
     }
 

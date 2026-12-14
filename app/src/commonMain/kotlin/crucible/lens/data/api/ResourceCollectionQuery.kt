@@ -67,7 +67,6 @@ data class DatasetCollectionQuery(
     val resource: ResourceCollectionQuery = ResourceCollectionQuery(),
     val measurement: String? = null,
     val instrumentMfid: String? = null,
-    val instrumentName: String? = null,
     val dataFormat: String? = null,
     val sessionName: String? = null,
     val keyword: String? = null,
@@ -87,7 +86,6 @@ data class DatasetCollectionQuery(
             DatasetFacetField.Instrument -> copy(
                 resource = baseResource,
                 instrumentMfid = null,
-                instrumentName = null,
                 instrumentMfidIsNull = null
             )
             DatasetFacetField.Project -> copy(

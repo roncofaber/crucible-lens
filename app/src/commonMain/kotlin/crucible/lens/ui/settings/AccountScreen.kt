@@ -681,7 +681,7 @@ private fun ProfileCard(
                         )
                         val keyDetails = buildList {
                             keyStatus.lastUsedAt?.takeIf { it.isNotBlank() }?.let { add("Used ${formatDateTime(it).substringBefore(" · ")}") }
-                            keyStatus.expiresAt.takeIf { it.isNotBlank() }?.let { add("Expires ${formatDateTime(it).substringBefore(" · ")}") }
+                            keyStatus.expiresAt?.takeIf { it.isNotBlank() }?.let { add("Expires ${formatDateTime(it).substringBefore(" · ")}") }
                         }.joinToString(" · ")
                         if (keyDetails.isNotBlank()) {
                             Text(

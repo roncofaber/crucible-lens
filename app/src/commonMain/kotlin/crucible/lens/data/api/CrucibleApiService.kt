@@ -91,14 +91,10 @@ import io.ktor.http.contentType
 import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.add
 
 class CrucibleApiService(
     private val client: HttpClient,
@@ -280,14 +276,20 @@ class CrucibleApiService(
         orcids: List<String>? = null,
         usernames: List<String>? = null
     ): ApiResult<Map<String, User?>> = safeCall {
-        client.post("${baseUrl}users/resolve") {
-            authHeaders()
-            contentType(io.ktor.http.ContentType.Application.Json)
-            setBody(buildJsonObject {
-                if (orcids != null) put("orcids", buildJsonArray { orcids.forEach { add(it) } })
-                if (usernames != null) put("usernames", buildJsonArray { usernames.forEach { add(it) } })
-            })
-        }.body()
+        val found = mutableListOf<User>()
+        suspend fun lookUp(name: String, values: List<String>) {
+            values.distinct().chunked(100).forEach { chunk ->
+                found += client.get("${baseUrl}users") {
+                    authHeaders()
+                    chunk.forEach { url.parameters.append(name, it) }
+                    url.parameters.append("limit", chunk.size.toString())
+                }.body<PaginatedResponse<User>>().items
+            }
+        }
+        orcids?.let { lookUp("unique_id", it) }
+        usernames?.let { lookUp("username", it) }
+        orcids.orEmpty().associateWith { id -> found.firstOrNull { it.uniqueId == id } } +
+            usernames.orEmpty().associateWith { name -> found.firstOrNull { it.username.equals(name, ignoreCase = true) } }
     }
 
     suspend fun searchUsers(
@@ -351,14 +353,12 @@ class CrucibleApiService(
     suspend fun getResource(
         uuid: String,
         includeLinks: Boolean = true,
-        includeDatasets: Boolean = false,
         includeMetadata: Boolean = true,
         includeOwner: Boolean = true
     ): ApiResult<CrucibleResource> = safeCall {
         val obj: JsonObject = client.get("${baseUrl}resources/${uuid.encodeURLPathPart()}") {
             authHeaders()
             if (includeLinks) url.parameters.append("include_links", "true")
-            url.parameters.append("include_datasets", includeDatasets.toString())
             if (includeMetadata) url.parameters.append("include_metadata", "true")
             if (includeOwner) url.parameters.append("include_owner", "true")
         }.body()
@@ -373,13 +373,11 @@ class CrucibleApiService(
     suspend fun getSample(
         uuid: String,
         includeLinks: Boolean = true,
-        includeDatasets: Boolean = false,
         includeOwner: Boolean = true
     ): ApiResult<Sample> = safeCall {
         client.get("${baseUrl}samples/${uuid.encodeURLPathPart()}") {
             authHeaders()
             url.parameters.append("include_links", includeLinks.toString())
-            url.parameters.append("include_datasets", includeDatasets.toString())
             if (includeOwner) url.parameters.append("include_owner", "true")
         }.body()
     }
@@ -539,7 +537,6 @@ class CrucibleApiService(
             url.parameters.appendDatasetCollectionQuery(
                 query.copy(
                     instrumentMfid = instrumentMfid,
-                    instrumentName = null,
                     instrumentMfidIsNull = null
                 )
             )
@@ -620,12 +617,12 @@ class CrucibleApiService(
         query.projectId?.let { append("project_id", it) }
         query.projectMfid?.let { append("project_mfid", it) }
         query.projectScope?.let { append("project_scope", it.apiValue) }
-        query.ownerId?.let { append("owner_id", it) }
+        query.ownerId?.let { append("owner_ref", it) }
         query.creationTimeGte?.let { append("creation_time_gte", it) }
         query.creationTimeLte?.let { append("creation_time_lte", it) }
         query.modificationTimeGte?.let { append("modification_time_gte", it) }
         query.modificationTimeLte?.let { append("modification_time_lte", it) }
-        query.ownerIdIsNull?.let { append("owner_id_is_null", it.toString()) }
+        query.ownerIdIsNull?.let { append("owner_is_null", it.toString()) }
         query.visibility?.let { append("visibility", it.apiValue) }
         query.affiliation?.let { append("affiliation", it.apiValue) }
         query.projectMfidIsNull?.let { append("project_mfid_is_null", it.toString()) }
@@ -639,7 +636,6 @@ class CrucibleApiService(
         appendResourceCollectionQuery(query.resource)
         query.measurement?.let { append("measurement", it) }
         query.instrumentMfid?.let { append("instrument_mfid", it) }
-        query.instrumentName?.let { append("instrument_name", it) }
         query.dataFormat?.let { append("data_format", it) }
         query.sessionName?.let { append("session_name", it) }
         query.keyword?.let { append("keyword", it) }
@@ -1043,9 +1039,8 @@ class CrucibleApiService(
         delete("resources/${resourceMfid.encodeURLPathPart()}/access/public")
     }
 
-    // Any authenticated user can create a project naming any existing user as its lead - the
-    // server performs no authorization check here. 400 = no lead identifier resolved, 404 = the
-    // named lead doesn't exist as a user, 409 = project_id already taken.
+    // Only a platform administrator may name someone else as lead (403 lead_must_be_caller); a
+    // service account cannot lead (422). 404 = the named lead doesn't exist, 409 = project_id taken.
     suspend fun createProject(request: crucible.lens.data.model.ProjectCreateRequest): ApiResult<Project> = safeCall {
         post("projects", request)
     }
@@ -1069,6 +1064,29 @@ class CrucibleApiService(
         client.patch("${baseUrl}projects/${projectReference.encodeURLPathPart()}/users/${userId.encodeURLPathPart()}") {
             authHeaders()
             url.parameters.append("role", role)
+        }.body()
+    }
+
+    suspend fun setInstrumentMember(
+        instrumentReference: String,
+        userReference: String,
+        role: String,
+        add: Boolean
+    ): ApiResult<List<crucible.lens.data.model.AccessGroupMember>> = safeCall {
+        val path = "${baseUrl}instruments/${instrumentReference.encodeURLPathPart()}/users/${userReference.encodeURLPathPart()}"
+        val request: HttpRequestBuilder.() -> Unit = {
+            authHeaders()
+            url.parameters.append("role", role)
+        }
+        (if (add) client.post(path, request) else client.patch(path, request)).body()
+    }
+
+    suspend fun removeInstrumentMember(
+        instrumentReference: String,
+        userReference: String
+    ): ApiResult<List<crucible.lens.data.model.AccessGroupMember>> = safeCall {
+        client.delete("${baseUrl}instruments/${instrumentReference.encodeURLPathPart()}/users/${userReference.encodeURLPathPart()}") {
+            authHeaders()
         }.body()
     }
 
@@ -1346,13 +1364,20 @@ class CrucibleApiService(
 
 sealed class ApiResult<out T> {
     data class Success<T>(val data: T) : ApiResult<T>()
-    data class Error(val code: Int, val message: String) : ApiResult<Nothing>()
+    data class Error(val code: Int, val message: String, val recentSignInRequired: Boolean = false) : ApiResult<Nothing>()
 }
+
+internal fun io.ktor.client.statement.HttpResponse.requiresRecentSignIn(): Boolean =
+    status.value == 401 && headers.getAll(HttpHeaders.WWWAuthenticate).orEmpty().any { "insufficient_user_authentication" in it }
 
 suspend fun <T> safeCall(block: suspend () -> T): ApiResult<T> = try {
     ApiResult.Success(block())
 } catch (e: ResponseException) {
-    ApiResult.Error(e.response.status.value, "HTTP ${e.response.status.value}: ${e.response.status.description}")
+    ApiResult.Error(
+        e.response.status.value,
+        "HTTP ${e.response.status.value}: ${e.response.status.description}",
+        recentSignInRequired = e.response.requiresRecentSignIn()
+    )
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {

@@ -328,10 +328,10 @@ private fun SampleEditFields(
                     sampleName = name.trim(),
                     sampleType = type.trim().ifBlank { null },
                     description = description.trim().ifBlank { null },
-                    timestamp = timestamp.trim().ifBlank { null },
-                    public = isPublic
+                    timestamp = timestamp.trim().ifBlank { null }
                 ),
-                metadataWrite = metadataWrite
+                metadataWrite = metadataWrite,
+                isPublic = isPublic.takeIf { it != (resource.isPublic ?: false) }
             )
         }
     }
@@ -443,10 +443,10 @@ private fun DatasetEditFields(
                     sessionName = sessionName.trim().ifBlank { null },
                     timestamp = timestamp.trim().ifBlank { null },
                     dataType = dataType.trim().ifBlank { null },
-                    dataFormat = dataFormat.trim().ifBlank { null },
-                    public = isPublic
+                    dataFormat = dataFormat.trim().ifBlank { null }
                 ),
                 metadataWrite = metadataWrite,
+                isPublic = isPublic.takeIf { it != (resource.isPublic ?: false) },
                 newInstrumentMfid = instrumentMfid.takeIf { it != resource.resolvedInstrumentReference },
                 previousInstrumentMfid = resource.resolvedInstrumentReference
             )
