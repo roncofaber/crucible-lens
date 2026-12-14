@@ -26,7 +26,7 @@
 - Account and management screens retain loaded content during partial refresh failures and reject stale responses or overlapping edits
 - API compatibility fixes cover pagination, join requests, identity links, owner/date filters, connection diagnostics, visibility edits, dataset instrument selection, and removing nested metadata fields
 - Service-account keys that never expire show as such instead of failing to load
-- Browser sign-in works on the staging server, and cancelling sign-in shows as cancelled rather than as an error
+- Browser sign-in on the staging server uses the callback registered there instead of being refused, and cancelling sign-in shows as cancelled rather than as an error
 - Android backups exclude legacy credentials and WebView state; browser sign-in stores OAuth tokens only in secure device storage
 - iOS offline project data survives system cache cleanup, and sharing and image picking work over active sheets and on iPad
 

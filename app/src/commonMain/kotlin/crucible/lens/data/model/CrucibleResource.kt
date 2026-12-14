@@ -892,7 +892,6 @@ data class DeletionGrantRead(
 
 @Serializable
 data class DeletionPreviewRead(
-    @SerialName("resource_id") val resourceId: String = "",
     @SerialName("resource_mfid") val resourceMfid: String = "",
     @SerialName("resource_type") val resourceType: String = "",
     @SerialName("deleted") val deleted: Boolean = false,
