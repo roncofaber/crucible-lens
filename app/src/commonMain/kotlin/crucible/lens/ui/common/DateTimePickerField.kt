@@ -29,7 +29,8 @@ fun DateTimePickerField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String = "Timestamp",
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClear: (() -> Unit)? = null
 ) {
     val parsedValue: LocalDateTime? = remember(value) {
         if (value.isBlank()) null
@@ -79,6 +80,9 @@ fun DateTimePickerField(
         readOnly = true,
         label = { Text(label) },
         leadingIcon = { AppIcon(AppIcons.CreationDate) },
+        trailingIcon = if (onClear != null && value.isNotBlank()) {
+            { IconButton(onClick = onClear) { AppIcon(AppIcons.ClearInput) } }
+        } else null,
         modifier = modifier,
         interactionSource = interactionSource
     )

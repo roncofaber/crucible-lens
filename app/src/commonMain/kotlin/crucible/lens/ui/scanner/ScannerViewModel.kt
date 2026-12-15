@@ -1,5 +1,7 @@
 package crucible.lens.ui.scanner
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiResult
@@ -79,6 +81,6 @@ internal fun projectError(code: Int): String = when (code) {
     401 -> "Sign in again to open this project"
     403 -> "You do not have permission to open this project"
     404 -> "Project not found"
-    in 500..599 -> "Crucible service error ($code)"
-    else -> "Could not open project ($code)"
+    in 500..599 -> failureReason(code)
+    else -> "Could not open project. ${failureReason(code)}"
 }

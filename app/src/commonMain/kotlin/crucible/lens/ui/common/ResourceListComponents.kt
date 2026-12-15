@@ -128,6 +128,7 @@ fun ResourceControlsBar(
                 shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             )
+            if (!showSearch) Spacer(Modifier.weight(1f))
             if (onFilterClick != null) {
                 BadgedBox(
                     badge = {
@@ -141,7 +142,7 @@ fun ResourceControlsBar(
                     }
                 }
             }
-            Box {
+            if (groupOptions.isNotEmpty()) Box {
                 IconButton(onClick = { groupMenuExpanded = true }) {
                     AppIcon(AppIcons.GroupBy, modifier = Modifier.size(20.dp))
                 }

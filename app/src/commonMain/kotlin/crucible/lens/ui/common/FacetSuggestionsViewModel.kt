@@ -79,7 +79,7 @@ class FacetSuggestionsViewModel(private val repository: CrucibleRepository) : Vi
                 if (key !in state.pages) state else {
                     val updated = when (result) {
                         is ApiResult.Success -> page.complete(result.data.buckets, result.data.nextCursor) { it.value }
-                        is ApiResult.Error -> page.fail("Could not load filter values (${result.code}). Try again.")
+                        is ApiResult.Error -> page.fail("Could not load filter values. ${failureReason(result.code)}")
                     }
                     state.copy(pages = state.pages + (key to updated))
                 }

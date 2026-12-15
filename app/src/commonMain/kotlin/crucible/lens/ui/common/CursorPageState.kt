@@ -5,6 +5,7 @@ enum class PageLoad { Initial, Refresh, Append }
 data class CursorPageState<T>(
     val items: List<T> = emptyList(),
     val nextCursor: String? = null,
+    val total: Int? = null,
     val initialized: Boolean = false,
     val operation: PageLoad? = null,
     val error: String? = null,
@@ -20,13 +21,13 @@ data class CursorPageState<T>(
         error = null, failedOperation = null
     )
 
-    fun complete(rows: List<T>, cursor: String?, key: (T) -> Any?): CursorPageState<T> {
+    fun complete(rows: List<T>, cursor: String?, total: Int? = null, key: (T) -> Any?): CursorPageState<T> {
         if (operation == PageLoad.Append && cursor != null && cursor == nextCursor) {
-            return fail("The server repeated a page. Refresh to continue.")
+            return fail("Could not load more. Pull to refresh.")
         }
         return CursorPageState(
             items = ((if (operation == PageLoad.Append) items else emptyList()) + rows).distinctBy(key),
-            nextCursor = cursor, initialized = true
+            nextCursor = cursor, total = total ?: this.total.takeIf { operation == PageLoad.Append }, initialized = true
         )
     }
 

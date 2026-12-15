@@ -384,7 +384,7 @@ fun ProjectsListScreen(
                         loadState is LoadState.Error -> item(key = "__error__") {
                             Box(modifier = Modifier.fillParentMaxWidth(), contentAlignment = Alignment.Center) {
                                 ErrorCard(
-                                    title = "Error Loading Projects",
+                                    title = "Could not load projects",
                                     message = (loadState as LoadState.Error).message,
                                     modifier = Modifier.padding(horizontal = 16.dp),
                                     onRetry = { refreshProjects() }

@@ -1,5 +1,7 @@
 package crucible.lens.ui.settings
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
@@ -220,6 +222,6 @@ internal fun addToProjectError(code: Int): String = when (code) {
     401 -> "Sign in again before adding a member"
     403 -> "You do not have permission to add members to this project"
     409 -> "This user may already be a project member"
-    in 500..599 -> "Crucible service error ($code)"
-    else -> "Could not add member ($code)"
+    in 500..599 -> failureReason(code)
+    else -> "Could not add member. ${failureReason(code)}"
 }

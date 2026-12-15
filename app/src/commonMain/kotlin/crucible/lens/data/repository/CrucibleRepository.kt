@@ -96,12 +96,8 @@ internal fun mergeInstrumentDatasetPage(
     )
 }
 
-private fun httpError(code: Int): ResourceResult.Error = when (code) {
-    401, 403 -> ResourceResult.Error("Access denied (HTTP $code) - sign in again")
-    404      -> ResourceResult.Error("Resource not found")
-    in 500..599 -> ResourceResult.Error("Server error (HTTP $code) - try again later")
-    else        -> ResourceResult.Error("Request failed (HTTP $code)")
-}
+private fun httpError(code: Int): ResourceResult.Error =
+    ResourceResult.Error(if (code == 404) "Resource not found" else crucible.lens.data.api.failureReason(code))
 
 /**
  * Single point of contact between ViewModels and the network/cache layers.
@@ -1058,9 +1054,14 @@ class CrucibleRepository(
         query: DatasetCollectionQuery = DatasetCollectionQuery()
     ): ApiResult<List<FacetBucket>> = api.getDatasetFacetValues(field, query)
 
-    suspend fun fetchCollectionPage(spec: crucible.lens.data.api.CollectionSpec, cursor: String? = null, anchor: String? = null): ApiResult<crucible.lens.data.api.ResourcePage> {
+    suspend fun fetchCollectionPage(
+        spec: crucible.lens.data.api.CollectionSpec,
+        cursor: String? = null,
+        anchor: String? = null,
+        includeTotal: Boolean = cursor == null
+    ): ApiResult<crucible.lens.data.api.ResourcePage> {
         val epoch = captureCacheEpoch()
-        val result = api.getCollectionPage(spec, cursor, anchor)
+        val result = api.getCollectionPage(spec, cursor, anchor, includeTotal = includeTotal)
         return if (isCacheEpochCurrent(epoch)) result else ApiResult.Error(409, "Account changed")
     }
 

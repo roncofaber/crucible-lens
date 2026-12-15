@@ -656,7 +656,8 @@ class CrucibleApiService(
         spec: CollectionSpec,
         cursor: String? = null,
         anchorMfid: String? = null,
-        limit: Int = 50
+        limit: Int = 50,
+        includeTotal: Boolean = cursor == null
     ): ApiResult<ResourcePage> = safeCall {
         require(cursor == null || anchorMfid == null)
         val response = client.get("$baseUrl${spec.kind.apiValue}s") {
@@ -664,7 +665,7 @@ class CrucibleApiService(
             if (spec.kind == ResourceKind.Sample) url.parameters.appendSampleCollectionQuery(spec.sampleQuery())
             else url.parameters.appendDatasetCollectionQuery(spec.datasetQuery())
             url.parameters.append("include_owner", "true")
-            url.parameters.append("include_total", "false")
+            url.parameters.append("include_total", includeTotal.toString())
             url.parameters.append("limit", limit.toString())
             cursor?.let { url.parameters.append("cursor", it) }
             anchorMfid?.let { url.parameters.append("anchor_mfid", it) }
@@ -1360,6 +1361,20 @@ class CrucibleApiService(
         } while (cursor != null)
         result
     }
+}
+
+/** A short, user-facing sentence for a failed request's HTTP status, or -1 for a connection failure. */
+fun failureReason(code: Int): String = when {
+    code <= 0 -> "Check your connection and try again."
+    code == 401 -> "Sign in again and retry."
+    code == 403 -> "You don't have permission."
+    code == 404 -> "It no longer exists or isn't visible to you."
+    code == 409 -> "It changed in the meantime. Refresh and try again."
+    code == 413 -> "It is too large."
+    code == 422 -> "Crucible did not accept the request."
+    code == 429 -> "Too many requests. Wait a moment and try again."
+    code >= 500 -> "Crucible is having trouble. Try again later."
+    else -> "Try again."
 }
 
 sealed class ApiResult<out T> {

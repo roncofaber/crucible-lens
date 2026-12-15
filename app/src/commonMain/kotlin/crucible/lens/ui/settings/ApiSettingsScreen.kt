@@ -208,12 +208,8 @@ fun ApiSettingsScreen(
                                         "DB: ${s.database.status}",
                                         s.database.latencyMs?.let { "${it.toInt()} ms" },
                                         "v${s.build.apiVersion}"
-                                    ).joinToString(" | ")
+                                    ).joinToString(" · ")
                                     if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    val revision = s.database.schemaRevisions.joinToString().takeIf { it.isNotBlank() }
-                                    if (revision != null) {
-                                        Text("Schema $revision", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
                                 }
                             }
                         }

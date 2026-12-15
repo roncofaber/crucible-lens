@@ -267,7 +267,7 @@ fun InstrumentDetailScreen(
                         ResourceControlsBar(
                             searchQuery = searchQuery,
                             onSearchChange = { searchQuery = it },
-                            searchPlaceholder = "Find loaded resources…",
+                            searchPlaceholder = "Search datasets…",
                             groupOptions = InstrumentDatasetGroupBy.entries.filter { it != InstrumentDatasetGroupBy.DATE }.map { opt ->
                                 GroupByOption(opt.label, opt == groupBy) {
                                     groupBy = opt
@@ -290,7 +290,7 @@ fun InstrumentDetailScreen(
 
                     instrumentError?.let { message ->
                         item("instrument_error") {
-                            ErrorCard(title = "Could Not Load Instrument", message = message, modifier = Modifier.padding(16.dp), onRetry = { viewModel.load(instrumentId, forceRefresh = true) })
+                            ErrorCard(title = "Could not load instrument", message = message, modifier = Modifier.padding(16.dp), onRetry = { viewModel.load(instrumentId, forceRefresh = true) })
                         }
                     }
                     resourceBrowserItems(browseState, browser.actions(onDatasetClick, searchQuery), graphExplorerUrl, searchQuery)

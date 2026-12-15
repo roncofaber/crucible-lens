@@ -88,7 +88,7 @@ fun ManageInstrumentScreen(
                 value = value,
                 error = (current as? ResourceRenameState.Editing)?.error,
                 isSaving = current is ResourceRenameState.Saving,
-                impactText = "Renaming changes the instrument’s web URLs. App navigation remains connected through the instrument MFID.",
+                impactText = "Renaming changes the instrument’s web URLs.",
                 onValueChange = viewModel::updateRename,
                 onRename = viewModel::rename,
                 onDismiss = viewModel::dismissRename
@@ -401,7 +401,7 @@ private fun InstrumentMembersCard(
                 }
             }
             if (members.isEmpty()) {
-                Text("No direct access grants", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("No members yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 members.forEach { grant ->
                     val canEditGrant = canManageAccess &&

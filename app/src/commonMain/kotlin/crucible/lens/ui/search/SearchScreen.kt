@@ -34,6 +34,7 @@ import crucible.lens.data.model.ResourceSearchResult
 import crucible.lens.data.repository.CrucibleRepository
 import crucible.lens.ui.common.CollectionFilterSheet
 import crucible.lens.ui.common.SearchFilters
+import crucible.lens.ui.common.enumStateSaver
 import crucible.lens.ui.common.SectionHeader
 import crucible.lens.ui.common.EmptyListCard
 import crucible.lens.ui.common.ErrorCard
@@ -153,6 +154,7 @@ fun SearchScreen(
     // Google's All/Images/News row: null means "show everything" (the default, like Top/All),
     // tapping a chip isolates that category, tapping it again returns to null.
     var selectedCategory by remember { mutableStateOf<SearchResultCategory?>(null) }
+    var filteredKind by rememberSaveable(stateSaver = enumStateSaver<ResourceKind>()) { mutableStateOf(ResourceKind.Dataset) }
     val availableCategories = remember(userResults, projectResults, sampleResults, datasetResults) {
         buildList {
             if (userResults.isNotEmpty()) add(SearchResultCategory.People)
@@ -265,7 +267,17 @@ fun SearchScreen(
                                     } else null
                                 )
                             }
-                            if (!metadataMode && chipCategories.size > 1) {
+                            if (!metadataMode && filtersActive) {
+                                listOf(SearchResultCategory.Samples to ResourceKind.Sample, SearchResultCategory.Datasets to ResourceKind.Dataset).forEach { (category, kind) ->
+                                    val selected = filteredKind == kind
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { filteredKind = kind },
+                                        label = { Text(category.label) },
+                                        leadingIcon = { AppIcon(if (selected) AppIcons.Check else category.icon, modifier = Modifier.size(16.dp)) }
+                                    )
+                                }
+                            } else if (!metadataMode && chipCategories.size > 1) {
                                 chipCategories.forEach { category ->
                                     val selected = category == selectedCategory
                                     FilterChip(
@@ -317,6 +329,7 @@ fun SearchScreen(
                                 emptyMessage = "Type at least 3 characters to search samples, datasets, projects, and people"
                             )
                             filtersActive && !metadataMode -> FilteredResourceSearch(
+                                filteredKind,
                                 if (showMineOnly) activeFilters.copy(ownedByMe = true, ownerId = "") else activeFilters,
                                 query, graphExplorerUrl, onCollectionResourceClick
                             )

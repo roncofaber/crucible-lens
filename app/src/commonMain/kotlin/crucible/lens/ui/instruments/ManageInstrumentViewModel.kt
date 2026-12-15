@@ -1,5 +1,7 @@
 package crucible.lens.ui.instruments
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
@@ -168,7 +170,7 @@ class ManageInstrumentViewModel(
                             loadServiceAccounts()
                         }
                     }
-                    is ApiResult.Error -> _state.value = InstrumentManageState.Error("Could not load instrument (${result.code})")
+                    is ApiResult.Error -> _state.value = InstrumentManageState.Error("Could not load instrument. ${failureReason(result.code)}")
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -614,7 +616,7 @@ class ManageInstrumentViewModel(
             try {
                 when (val result = apiClient.service.getInstrumentServiceAccounts(instrumentId)) {
                     is ApiResult.Success -> _serviceAccountsState.value = LoadState.Success(result.data)
-                    is ApiResult.Error -> _serviceAccountsState.value = LoadState.Error("Could not load service accounts (${result.code})")
+                    is ApiResult.Error -> _serviceAccountsState.value = LoadState.Error("Could not load service accounts. ${failureReason(result.code)}")
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -647,7 +649,7 @@ class ManageInstrumentViewModel(
                     )
                     is ApiResult.Error -> _serviceAccountAddState.value = ServiceAccountAddState.Editing(
                         query,
-                        error = "Search failed (${result.code})"
+                        error = "Search failed. ${failureReason(result.code)}"
                     )
                 }
             } catch (error: CancellationException) {
@@ -787,7 +789,7 @@ class ManageInstrumentViewModel(
                         val ownerId = (_state.value as? InstrumentManageState.Loaded)?.instrument?.ownerUniqueId
                         it.copy(results = result.data.filter { user -> user.uniqueId != null && user.uniqueId != ownerId }, isSearching = false)
                     }
-                    is ApiResult.Error -> updateOwnershipDraft { it.copy(isSearching = false, searchError = "Search failed (${result.code})") }
+                    is ApiResult.Error -> updateOwnershipDraft { it.copy(isSearching = false, searchError = "Search failed. ${failureReason(result.code)}") }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -933,32 +935,32 @@ class ManageInstrumentViewModel(
         403 -> "You do not have permission to rename this instrument"
         409 -> "That instrument ID is already in use"
         422 -> "Use a valid instrument ID"
-        else -> "Rename failed ($code)"
+        else -> "Rename failed. ${failureReason(code)}"
     }
 
     private fun editError(code: Int): String = when (code) {
         403 -> "You do not have permission to edit this instrument"
         422 -> "One or more instrument fields are invalid"
-        else -> "Save failed ($code)"
+        else -> "Save failed. ${failureReason(code)}"
     }
 
     private fun statusError(code: Int): String = when (code) {
         403 -> "You do not have permission to change this instrument's status"
         404 -> "This instrument is no longer available"
         422 -> "That instrument status is not supported"
-        else -> "Status change failed ($code)"
+        else -> "Status change failed. ${failureReason(code)}"
     }
 
     private fun serviceAccountMutationError(code: Int, action: String): String = when (code) {
         403 -> "You do not have permission to manage instrument operators"
         404 -> if (action == "add") "Service account not found" else "This service account is no longer bound"
-        else -> "Could not $action service account ($code)"
+        else -> "Could not $action service account. ${failureReason(code)}"
     }
 
     private fun ownershipTransferError(code: Int): String = when (code) {
         403 -> "You do not have permission to transfer ownership"
         404 -> "That account could not be found"
         409 -> "Ownership cannot be transferred to that account"
-        else -> "Transfer failed ($code)"
+        else -> "Transfer failed. ${failureReason(code)}"
     }
 }

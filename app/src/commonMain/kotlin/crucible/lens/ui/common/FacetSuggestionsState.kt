@@ -11,7 +11,6 @@ data class FacetSuggestionsState(
     val loading: Boolean get() = pages.values.any { it.loading || (!it.initialized && it.error == null) }
     val hasMore: Boolean get() = pages.values.any { it.canAppend }
     val error: String? get() = when {
-        unsupported -> "Some filter suggestions are unavailable with keyword, data type, or unresolved instrument-name filters."
         pages.values.any { it.error != null } -> "Some filter values could not be loaded"
         else -> null
     }

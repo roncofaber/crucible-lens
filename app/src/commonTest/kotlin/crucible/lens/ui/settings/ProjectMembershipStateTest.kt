@@ -92,7 +92,7 @@ class ProjectMembershipStateTest {
     fun addMemberErrorsDistinguishConflictAndPermissionFailures() {
         assertEquals("You do not have permission to add members to this project", addToProjectError(403))
         assertEquals("This user may already be a project member", addToProjectError(409))
-        assertEquals("Crucible service error (503)", addToProjectError(503))
+        assertEquals("Crucible is having trouble. Try again later.", addToProjectError(503))
     }
 
 }

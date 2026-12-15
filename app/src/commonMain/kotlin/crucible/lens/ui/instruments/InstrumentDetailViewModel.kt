@@ -1,5 +1,7 @@
 package crucible.lens.ui.instruments
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiResult
@@ -38,6 +40,6 @@ internal fun instrumentLoadError(code: Int): String = when (code) {
     404 -> "Instrument not found"
     401 -> "Sign in again to view this instrument"
     403 -> "You do not have permission to view this instrument"
-    in 500..599 -> "Crucible service error ($code)"
-    else -> "Could not load instrument ($code)"
+    in 500..599 -> failureReason(code)
+    else -> "Could not load instrument. ${failureReason(code)}"
 }

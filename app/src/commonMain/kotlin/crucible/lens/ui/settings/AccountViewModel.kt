@@ -1,5 +1,7 @@
 package crucible.lens.ui.settings
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
@@ -222,7 +224,7 @@ class AccountViewModel(
             is ApiResult.Error -> {
                 if (apiClient.getAuthenticationId() != authenticationId) return
                 if (_profileState.value !is ProfileUiState.Loaded) {
-                    _profileState.value = ProfileUiState.Error("Could not load profile (${result.code})")
+                    _profileState.value = ProfileUiState.Error("Could not load profile. ${failureReason(result.code)}")
                 }
             }
         }
@@ -242,9 +244,9 @@ class AccountViewModel(
             }
             is ApiResult.Error -> {
                 _joinRequestsState.value = if (cached != null) {
-                    JoinRequestsUiState.Loaded("Could not refresh join requests (${result.code})")
+                    JoinRequestsUiState.Loaded("Could not refresh join requests. ${failureReason(result.code)}")
                 } else {
-                    JoinRequestsUiState.Error("Could not load join requests (${result.code})")
+                    JoinRequestsUiState.Error("Could not load join requests. ${failureReason(result.code)}")
                 }
                 cached ?: return
             }
@@ -319,7 +321,7 @@ class AccountViewModel(
                             403 -> "You do not have permission to review this deletion request"
                             404 -> "Deletion request not found"
                             409 -> "This deletion request is blocked or was already reviewed"
-                            else -> "Could not review deletion request (${result.code})"
+                            else -> "Could not review deletion request. ${failureReason(result.code)}"
                         }
                     }
                 }

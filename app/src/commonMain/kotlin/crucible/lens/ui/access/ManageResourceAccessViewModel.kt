@@ -1,5 +1,7 @@
 package crucible.lens.ui.access
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
@@ -390,6 +392,6 @@ internal fun accessError(code: Int, action: String): String = when (code) {
     404 -> "The resource or selected principal was not found"
     409 -> "That access change conflicts with the current owner or resource state"
     422 -> "The requested access level is not valid"
-    in 500..599 -> "Crucible service error ($code)"
-    else -> "Could not $action ($code)"
+    in 500..599 -> failureReason(code)
+    else -> "Could not $action. ${failureReason(code)}"
 }

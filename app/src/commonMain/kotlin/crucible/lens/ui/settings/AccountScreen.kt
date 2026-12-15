@@ -216,11 +216,11 @@ fun AccountScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
                                     Text(
-                                        "Record Recent Resources",
+                                        "Record recent resources",
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                     Text(
-                                        "Sync your recently viewed resources across Crucible Hub and Lens",
+                                        "Sync your recently viewed resources across Crucible Web and Lens",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -245,7 +245,7 @@ fun AccountScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
                                         Text(
-                                            "Elevated Admin Mode",
+                                            "Elevated admin mode",
                                             style = MaterialTheme.typography.titleMedium
                                         )
                                         Text(
@@ -262,15 +262,6 @@ fun AccountScreen(
                             }
                         }
 
-                        OutlinedButton(
-                            onClick = { showSignOutDialog = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                        ) {
-                            AppIcon(AppIcons.SignOut, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Sign out")
-                        }
 
                         when (val requestsState = joinRequestsState) {
                             JoinRequestsUiState.Idle -> Unit
@@ -440,6 +431,16 @@ fun AccountScreen(
                                 }
                             }
                         }
+
+                        OutlinedButton(
+                            onClick = { showSignOutDialog = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            AppIcon(AppIcons.SignOut, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sign out")
+                        }
                     }
                 }
             }
@@ -572,43 +573,6 @@ private fun ProfileCard(
                 }
             }
 
-            user.apiKeyStatus?.let { keyStatus ->
-                HorizontalDivider()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AppIcon(
-                        AppIcons.Key,
-                        tint = if (keyStatus.valid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Text(
-                            if (keyStatus.valid) "API Key · Valid" else "API Key · Invalid",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (keyStatus.valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
-                        )
-                        val keyDetails = buildList {
-                            keyStatus.lastUsedAt?.takeIf { it.isNotBlank() }?.let { add("Used ${formatDateTime(it).substringBefore(" · ")}") }
-                            keyStatus.expiresAt?.takeIf { it.isNotBlank() }?.let { add("Expires ${formatDateTime(it).substringBefore(" · ")}") }
-                        }.joinToString(" · ")
-                        if (keyDetails.isNotBlank()) {
-                            Text(
-                                keyDetails,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }

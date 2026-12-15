@@ -5,6 +5,7 @@ import crucible.lens.ui.common.AppIcon
 import crucible.lens.ui.common.AppIconToken
 import crucible.lens.ui.common.AppIcons
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -143,6 +144,7 @@ fun FilterSheet(
     onDismiss: () -> Unit
 ) {
     var local by rememberSaveable(filters, stateSaver = SearchFiltersSaver) { mutableStateOf(filters) }
+    var moreExpanded by rememberSaveable { mutableStateOf(filters.modifiedAfter.isNotBlank() || filters.modifiedBefore.isNotBlank() || filters.keyword.isNotBlank() || filters.dataType.isNotBlank()) }
     LaunchedEffect(local) {
         onFiltersChanged(local)
     }
@@ -180,12 +182,10 @@ fun FilterSheet(
                     onValueChange = { local = local.copy(projectId = it, projectMissing = false) },
                     suggestions = suggestions.projects,
                     label = "Project ID",
-                    icon = AppIcons.Project
-                )
-                MissingValueFilter(
-                    label = "No project assigned",
-                    checked = local.projectMissing,
-                    onCheckedChange = { local = local.copy(projectMissing = it, projectId = if (it) "" else local.projectId) }
+                    icon = AppIcons.Project,
+                    noneLabel = "No project",
+                    missing = local.projectMissing,
+                    onMissingChange = { local = local.copy(projectMissing = it, projectId = "") }
                 )
             }
             OwnerPickerField(
@@ -225,33 +225,16 @@ fun FilterSheet(
                 value = local.createdAfter,
                 onValueChange = { local = local.copy(createdAfter = it) },
                 label = "Created after",
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                onClear = { local = local.copy(createdAfter = "") }
             )
-            if (local.createdAfter.isNotBlank()) {
-                TextButton(
-                    onClick = { local = local.copy(createdAfter = "") },
-                    modifier = Modifier.align(Alignment.End).height(28.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
-                ) { Text("Clear") }
-            }
             DateTimePickerField(
                 value = local.createdBefore,
                 onValueChange = { local = local.copy(createdBefore = it) },
                 label = "Created before",
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                onClear = { local = local.copy(createdBefore = "") }
             )
-            if (local.createdBefore.isNotBlank()) {
-                TextButton(
-                    onClick = { local = local.copy(createdBefore = "") },
-                    modifier = Modifier.align(Alignment.End).height(28.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
-                ) { Text("Clear") }
-            }
-
-            DateTimePickerField(value = local.modifiedAfter, onValueChange = { local = local.copy(modifiedAfter = it) }, label = "Modified after", modifier = Modifier.fillMaxWidth())
-            if (local.modifiedAfter.isNotBlank()) TextButton(onClick = { local = local.copy(modifiedAfter = "") }) { Text("Clear modified after") }
-            DateTimePickerField(value = local.modifiedBefore, onValueChange = { local = local.copy(modifiedBefore = it) }, label = "Modified before", modifier = Modifier.fillMaxWidth())
-            if (local.modifiedBefore.isNotBlank()) TextButton(onClick = { local = local.copy(modifiedBefore = "") }) { Text("Clear modified before") }
 
             HorizontalDivider()
 
@@ -264,31 +247,36 @@ fun FilterSheet(
                 onValueChange = { local = local.copy(measurement = it, measurementMissing = false) },
                 suggestions = suggestions.measurements,
                 label = "Measurement",
-                icon = AppIcons.Sample
+                icon = AppIcons.Sample,
+                noneLabel = "No measurement",
+                missing = local.measurementMissing,
+                onMissingChange = { local = local.copy(measurementMissing = it, measurement = "") }
             )
-            MissingValueFilter("No measurement", local.measurementMissing) {
-                local = local.copy(measurementMissing = it, measurement = if (it) "" else local.measurement)
-            }
             if (!hideInstrumentFilter) {
-                InstrumentPickerField(
+                if (!local.instrumentMissing) InstrumentPickerField(
                     value = local.instrumentName,
                     onValueChange = { local = local.copy(instrumentName = it, instrumentMissing = false) },
                     onInstrumentSelected = { local = local.copy(instrumentMfid = it?.uniqueId.orEmpty()) },
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (local.instrumentName.isBlank() && suggestions.instruments.isNotEmpty()) {
+                if (local.instrumentName.isBlank()) {
                     val topInstruments = remember(suggestions.instruments) {
                         suggestions.instruments
                             .filter { !it.value.isNullOrBlank() || !it.instrument?.instrumentName.isNullOrBlank() }
                             .sortedByDescending { it.count }
                             .take(8)
                     }
-                    if (topInstruments.isNotEmpty()) {
-                        Row(
+                    Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            topInstruments.forEach { bucket ->
+                            FilterChip(
+                                selected = local.instrumentMissing,
+                                onClick = { local = local.copy(instrumentMissing = !local.instrumentMissing, instrumentName = "", instrumentMfid = "") },
+                                label = { Text("No instrument") },
+                                leadingIcon = if (local.instrumentMissing) {{ AppIcon(AppIcons.Check, modifier = Modifier.size(18.dp)) }} else null
+                            )
+                            if (!local.instrumentMissing) topInstruments.forEach { bucket ->
                                 val targetName = bucket.instrument?.instrumentName?.takeIf { it.isNotBlank() }
                                     ?: bucket.displayLabel
                                 SuggestionChip(
@@ -304,10 +292,6 @@ fun FilterSheet(
                                 )
                             }
                         }
-                    }
-                }
-                MissingValueFilter("No registered instrument", local.instrumentMissing) {
-                    local = local.copy(instrumentMissing = it, instrumentName = if (it) "" else local.instrumentName, instrumentMfid = if (it) "" else local.instrumentMfid)
                 }
             }
             FacetSuggestionField(
@@ -315,21 +299,55 @@ fun FilterSheet(
                 onValueChange = { local = local.copy(dataFormat = it, dataFormatMissing = false) },
                 suggestions = suggestions.dataFormats,
                 label = "Data format",
-                icon = AppIcons.DataFormat
+                icon = AppIcons.DataFormat,
+                noneLabel = "No data format",
+                missing = local.dataFormatMissing,
+                onMissingChange = { local = local.copy(dataFormatMissing = it, dataFormat = "") }
             )
-            MissingValueFilter("No data format", local.dataFormatMissing) {
-                local = local.copy(dataFormatMissing = it, dataFormat = if (it) "" else local.dataFormat)
-            }
             FacetSuggestionField(
                 value = local.sessionName,
                 onValueChange = { local = local.copy(sessionName = it, sessionNameMissing = false) },
                 suggestions = suggestions.sessionNames,
                 label = "Session name",
-                icon = AppIcons.Tag
+                icon = AppIcons.Tag,
+                noneLabel = "No session name",
+                missing = local.sessionNameMissing,
+                onMissingChange = { local = local.copy(sessionNameMissing = it, sessionName = "") }
             )
-            MissingValueFilter("No session name", local.sessionNameMissing) {
-                local = local.copy(sessionNameMissing = it, sessionName = if (it) "" else local.sessionName)
+
+            if (!datasetOnly) {
+                HorizontalDivider()
+
+                // ── Samples ───────────────────────────────────────────────────
+                Text("Samples", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary)
+
+                FacetSuggestionField(
+                    value = local.sampleType,
+                    onValueChange = { local = local.copy(sampleType = it, sampleTypeMissing = false) },
+                    suggestions = suggestions.sampleTypes,
+                    label = "Sample type",
+                    icon = AppIcons.Category,
+                    noneLabel = "No sample type",
+                    missing = local.sampleTypeMissing,
+                    onMissingChange = { local = local.copy(sampleTypeMissing = it, sampleType = "") }
+                )
             }
+
+            HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { moreExpanded = !moreExpanded }.padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("More filters", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                ExpandChevron(expanded = moreExpanded)
+            }
+            if (moreExpanded) {
+            DateTimePickerField(value = local.modifiedAfter, onValueChange = { local = local.copy(modifiedAfter = it) }, label = "Modified after",
+                modifier = Modifier.fillMaxWidth(), onClear = { local = local.copy(modifiedAfter = "") })
+            DateTimePickerField(value = local.modifiedBefore, onValueChange = { local = local.copy(modifiedBefore = it) }, label = "Modified before",
+                modifier = Modifier.fillMaxWidth(), onClear = { local = local.copy(modifiedBefore = "") })
             OutlinedTextField(
                 value = local.keyword,
                 onValueChange = { local = local.copy(keyword = it) },
@@ -360,24 +378,6 @@ fun FilterSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-
-            if (!datasetOnly) {
-                HorizontalDivider()
-
-                // ── Samples ───────────────────────────────────────────────────
-                Text("Samples", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary)
-
-                FacetSuggestionField(
-                    value = local.sampleType,
-                    onValueChange = { local = local.copy(sampleType = it, sampleTypeMissing = false) },
-                    suggestions = suggestions.sampleTypes,
-                    label = "Sample type",
-                    icon = AppIcons.Category
-                )
-                MissingValueFilter("No sample type", local.sampleTypeMissing) {
-                    local = local.copy(sampleTypeMissing = it, sampleType = if (it) "" else local.sampleType)
-                }
             }
 
             if (hasMoreSuggestions || suggestionsLoading) {
@@ -410,22 +410,6 @@ fun FilterSheet(
                 Text(if (local.isActive) "Apply ${local.activeCount} filter${if (local.activeCount > 1) "s" else ""}" else "Apply")
             }
         }
-    }
-}
-
-@Composable
-private fun MissingValueFilter(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -533,9 +517,29 @@ private fun FacetSuggestionField(
     onValueChange: (String) -> Unit,
     suggestions: List<FacetBucket>,
     label: String,
-    icon: AppIconToken
+    icon: AppIconToken,
+    noneLabel: String,
+    missing: Boolean,
+    onMissingChange: (Boolean) -> Unit
 ) {
-    val matches = remember(value, suggestions) {
+    if (missing) {
+        OutlinedTextField(
+            value = noneLabel,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            leadingIcon = { AppIcon(icon, modifier = Modifier.size(20.dp)) },
+            trailingIcon = { IconButton(onClick = { onMissingChange(false) }) { AppIcon(AppIcons.ClearInput) } },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        return
+    }
+    val none = remember(suggestions, noneLabel) {
+        FacetBucket(value = null, label = noneLabel, count = suggestions.firstOrNull { it.value == null }?.count ?: 0)
+    }
+    val matches = remember(value, suggestions, none) {
+        listOfNotNull(none.takeIf { value.isBlank() || noneLabel.contains(value, ignoreCase = true) }) + suggestions
         suggestions
             .filter { bucket ->
                 val bucketValue = bucket.value?.takeIf { it.isNotBlank() } ?: return@filter false
@@ -551,7 +555,7 @@ private fun FacetSuggestionField(
         onQueryChange = onValueChange,
         isSearching = false,
         results = matches,
-        onSelect = { onValueChange(it.value.orEmpty()) },
+        onSelect = { if (it.value == null) onMissingChange(true) else onValueChange(it.value) },
         label = label,
         leadingIcon = icon,
         reopenOnFocus = true,

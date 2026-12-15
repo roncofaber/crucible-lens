@@ -199,4 +199,14 @@ class CollectionStateTest {
         val saver = enumStateSaver<ResourceKind>()
         assertEquals(ResourceKind.Sample, saver.restore(assertNotNull(with(saver) { scope.save(ResourceKind.Sample) })))
     }
+
+    @Test
+    fun browserTotalComesFromTheServerOrCompleteGroups() {
+        val spec = CollectionSpec(ResourceKind.Sample)
+        val flat = ResourceBrowserState(spec, flat = CursorPageState<CrucibleResource>(nextCursor = "next", initialized = true).complete(listOf(Sample("a")), "next", total = 40) { it.uniqueId })
+        assertEquals(40, flat.total)
+        val grouped = ResourceBrowserState(spec, CollectionFacet.Owner, directory = CursorPageState(listOf(FacetBucket("x", count = 3), FacetBucket(null, count = 2)), initialized = true))
+        assertEquals(5, grouped.total)
+        assertNull(grouped.copy(directory = grouped.directory.copy(nextCursor = "more")).total)
+    }
 }

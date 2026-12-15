@@ -27,7 +27,7 @@ data class ResourceSequenceState(
 fun anchoredSequence(spec: CollectionSpec, anchor: String, next: ResourcePage, previous: ResourcePage): ResourceSequence {
     require(next.items.firstOrNull()?.uniqueId == anchor && previous.items.firstOrNull()?.uniqueId == anchor)
     return ResourceSequence(spec, ResourcePage(
-        (previous.items.drop(1).reversed() + next.items).distinctBy { it.uniqueId }, next.nextCursor
+        (previous.items.drop(1).reversed() + next.items).distinctBy { it.uniqueId }, next.nextCursor, next.total ?: previous.total
     ), previous.nextCursor)
 }
 
@@ -82,7 +82,7 @@ class ResourceSequenceViewModel(
         job = viewModelScope.launch {
             val (next, previous) = coroutineScope {
                 val n = async { repository.fetchCollectionPage(spec, anchor = resource.uniqueId) }
-                val p = async { repository.fetchCollectionPage(spec.copy(direction = spec.direction.opposite()), anchor = resource.uniqueId) }
+                val p = async { repository.fetchCollectionPage(spec.copy(direction = spec.direction.opposite()), anchor = resource.uniqueId, includeTotal = false) }
                 n.await() to p.await()
             }
             if (!repository.isCacheEpochCurrent(epoch)) return@launch
@@ -97,7 +97,7 @@ class ResourceSequenceViewModel(
                 val offline = if (transientFailure) repository.offlineCollection(spec)?.let { offlineCollectionPage(it, spec) } else null
                 if (offline != null && offline.items.any { it.uniqueId == resource.uniqueId }) {
                     _state.value = _state.value.copy(sequence = ResourceSequence(spec, offline, offline = true), loading = false, revision = _state.value.revision + 1)
-                } else _state.value = _state.value.copy(loading = false, error = "Could not load this sequence. Try again.")
+                } else _state.value = _state.value.copy(loading = false, error = "Could not load nearby items. Try again.")
             }
         }
     }
@@ -119,7 +119,7 @@ class ResourceSequenceViewModel(
                 val index = extended.page.items.indexOfFirst { it.uniqueId == currentMfid }
                 val target = extended.page.items.getOrNull(index + if (forward) 1 else -1)?.uniqueId ?: currentMfid
                 _state.value = current.copy(sequence = extended, focusMfid = target, revision = current.revision + 1)
-            } else _state.value = current.copy(error = "Could not load more resources. Try again.")
+            } else _state.value = current.copy(error = "Could not load more items. Try again.")
         }
     }
 
