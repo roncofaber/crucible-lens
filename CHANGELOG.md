@@ -2,17 +2,13 @@
 
 ## [Unreleased]
 
-### Changed
-
-- Sign-in now uses browser sign-in only: API keys are no longer accepted, and anyone signed in with a key is signed out and asked to sign in with the browser; on iOS, sign-in is unavailable until iOS browser sign-in ships
-
 ## [0.9.0] - 2026-12-14
 
-Crucible Lens 0.9.0 moves to Crucible API 4 with secure browser sign-in, richer filtering and collection browsing, cross-device history and preferences, and administration tools for instruments and service accounts. Browser sign-in users sign in again once after updating.
+Crucible Lens 0.9.0 moves to Crucible API 4 with secure browser sign-in, richer filtering and collection browsing, cross-device history and preferences, and administration tools for instruments and service accounts. Lens now signs in only through the browser, so everyone signs in again once after updating; iOS sign-in follows in a later release.
 
 ### Added
 
-- Browser sign-in now supports PKCE, secure session storage, automatic refresh, and logout revocation on configured OAuth servers, including staging, with API-key fallback; on Android it opens in an Auth Tab that returns straight to the app, actions that need a recent sign-in offer Sign in again, and a cancelled sign-in shows as cancelled
+- Browser sign-in now supports PKCE, secure session storage, automatic refresh, and logout revocation on configured OAuth servers, including staging; on Android it opens in an Auth Tab that returns straight to the app, actions that need a recent sign-in offer Sign in again, and a cancelled sign-in shows as cancelled
 - Search, project, and instrument filters now offer contextual facet counts, creation and modification ranges, visibility and ownership filters, missing-field filters, and dataset keyword/data type filters
 - Recent browsing history and pinned, archived, or hidden projects and instruments now synchronize across devices, with history removal and a recording toggle
 - Sample and dataset pages now offer multi-hop lineage exploration and deletion impact previews, with deletion review queues for eligible reviewers
@@ -21,6 +17,7 @@ Crucible Lens 0.9.0 moves to Crucible API 4 with secure browser sign-in, richer 
 
 ### Changed
 
+- Breaking: API keys are no longer accepted for sign-in; anyone signed in with a key is signed out and asked to sign in with the browser, and iOS cannot sign in until iOS browser sign-in ships
 - Lens now uses Crucible API 4 at `/api/v4`; saved official server addresses update automatically, and browser sign-in users sign in again once
 - Dataset file uploads now transfer signed parts in parallel and resume interrupted sessions without re-uploading completed parts
 - Project, instrument, and filtered search collections use server ordering and facet groups that load on expansion; project browsing includes assigned and shared resources with offline snapshots available
