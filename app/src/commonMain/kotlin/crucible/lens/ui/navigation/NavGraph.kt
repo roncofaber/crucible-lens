@@ -1,5 +1,7 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 package crucible.lens.ui.navigation
+
+import crucible.lens.data.api.failureReason
 import androidx.compose.material3.ExperimentalMaterial3Api
 import crucible.lens.platform.*
 
@@ -274,7 +276,7 @@ fun NavGraph(
                     when (val result = repository.fetchProject(target.projectReference)) {
                         is crucible.lens.data.api.ApiResult.Success -> result.data.uniqueId
                         is crucible.lens.data.api.ApiResult.Error -> {
-                            showToast(platformCtx, "Could not open project (${result.code})")
+                            showToast(platformCtx, "Could not open project. ${failureReason(result.code)}")
                             null
                         }
                     }
@@ -356,7 +358,7 @@ fun NavGraph(
                         navController.navigate(Screen.ProjectDetail.createRoute(result.data.uniqueId))
                     }
                     is crucible.lens.data.api.ApiResult.Error -> {
-                        showToast(platformCtx, "Could not open project (${result.code})")
+                        showToast(platformCtx, "Could not open project. ${failureReason(result.code)}")
                     }
                 }
             }
@@ -372,7 +374,7 @@ fun NavGraph(
                         navController.navigate(Screen.InstrumentDetail.createRoute(result.data.uniqueId))
                     }
                     is crucible.lens.data.api.ApiResult.Error -> {
-                        showToast(platformCtx, "Could not open instrument (${result.code})")
+                        showToast(platformCtx, "Could not open instrument. ${failureReason(result.code)}")
                     }
                 }
             }
@@ -1070,7 +1072,7 @@ fun NavGraph(
                             }
                         }
                         is crucible.lens.data.api.ApiResult.Error -> {
-                            showToast(platformCtx, "Could not open project (${result.code})")
+                            showToast(platformCtx, "Could not open project. ${failureReason(result.code)}")
                             navController.popBackStack()
                         }
                     }
@@ -1197,7 +1199,7 @@ fun NavGraph(
                             }
                         }
                         is crucible.lens.data.api.ApiResult.Error -> {
-                            showToast(platformCtx, "Could not open instrument (${result.code})")
+                            showToast(platformCtx, "Could not open instrument. ${failureReason(result.code)}")
                             navController.popBackStack()
                         }
                     }

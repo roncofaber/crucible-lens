@@ -1,5 +1,7 @@
 package crucible.lens.ui.detail
 
+import crucible.lens.data.api.failureReason
+
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.lifecycle.ViewModel
@@ -272,7 +274,7 @@ class ResourceDetailViewModel(
         launchThumbnailMutation(key) {
             when (val result = apiClient.service.deleteThumbnail(datasetUuid, thumbnailId)) {
                 is ApiResult.Success -> if (result.data) null else "The server did not confirm deletion"
-                is ApiResult.Error -> "Delete failed (${result.code})"
+                is ApiResult.Error -> "Delete failed. ${failureReason(result.code)}"
             }
         }
     }
@@ -282,7 +284,7 @@ class ResourceDetailViewModel(
         launchThumbnailMutation(key) {
             when (val result = apiClient.service.updateThumbnail(datasetUuid, thumbnailId, request)) {
                 is ApiResult.Success -> null
-                is ApiResult.Error -> "Update failed (${result.code})"
+                is ApiResult.Error -> "Update failed. ${failureReason(result.code)}"
             }
         }
     }
@@ -336,7 +338,7 @@ class ResourceDetailViewModel(
                             if (result.code == 409) {
                                 "A deletion request may already exist"
                             } else {
-                                "Could not submit deletion request (${result.code})"
+                                "Could not submit deletion request. ${failureReason(result.code)}"
                             }
                         )
                     }
@@ -383,7 +385,7 @@ class ResourceDetailViewModel(
                             when (result.code) {
                                 403 -> "You do not have permission to review this deletion request"
                                 409 -> "This deletion request was already reviewed or is blocked"
-                                else -> "Could not submit review (${result.code})"
+                                else -> "Could not submit review. ${failureReason(result.code)}"
                             }
                         )
                     }
@@ -453,6 +455,6 @@ internal fun associatedFileUrlError(code: Int): String = when (code) {
     401 -> "Sign in again to access this file"
     403 -> "You do not have permission to access this file"
     404 -> "File link not found"
-    in 500..599 -> "Crucible service error ($code)"
-    else -> "Could not get file link ($code)"
+    in 500..599 -> failureReason(code)
+    else -> "Could not get file link. ${failureReason(code)}"
 }

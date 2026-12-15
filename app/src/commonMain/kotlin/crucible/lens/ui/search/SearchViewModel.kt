@@ -1,5 +1,7 @@
 package crucible.lens.ui.search
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
@@ -220,7 +222,7 @@ class SearchViewModel(
                     userResults = emptyList(),
                     isLoading = false,
                     hasSearched = true,
-                    error = "Metadata search failed (${result.code})"
+                    error = "Metadata search failed. ${failureReason(result.code)}"
                 )
             }
         }

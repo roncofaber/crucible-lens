@@ -1,5 +1,7 @@
 package crucible.lens.ui.projects
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
@@ -68,9 +70,9 @@ class ProjectDetailViewModel(
                         result.data.find { it.belongsToProject(projectId) && it.status == "pending" }
                     )
                     is ApiResult.Error -> _joinRequestState.value = if (previous != null) {
-                        previous.copy(refreshError = "Could not refresh request status (${result.code})")
+                        previous.copy(refreshError = "Could not refresh request status. ${failureReason(result.code)}")
                     } else {
-                        ProjectJoinRequestState.Error("Could not check request status (${result.code})")
+                        ProjectJoinRequestState.Error("Could not check request status. ${failureReason(result.code)}")
                     }
                 }
             } catch (e: CancellationException) {
@@ -109,7 +111,7 @@ class ProjectDetailViewModel(
                         if (result.code == 409) {
                             "You already have a pending request, or are already a member"
                         } else {
-                            "Could not submit join request (${result.code})"
+                            "Could not submit join request. ${failureReason(result.code)}"
                         }
                     )
                 }

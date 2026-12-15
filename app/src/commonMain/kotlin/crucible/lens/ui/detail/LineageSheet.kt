@@ -252,7 +252,7 @@ fun LineageSheet(
                     FilterChip(
                         selected = selectedDepth == depthOption,
                         onClick = { selectedDepth = depthOption },
-                        label = { Text(if (depthOption == 1) "1 hop" else "$depthOption hops") }
+                        label = { Text(if (depthOption == 1) "Direct" else "$depthOption steps") }
                     )
                 }
             }
@@ -262,7 +262,7 @@ fun LineageSheet(
             }
             if (errorMessage != null) {
                 ErrorCard(
-                    title = "Could not load lineage graph",
+                    title = "Could not load links",
                     message = errorMessage,
                     onRetry = { refreshTrigger++ }
                 )
@@ -307,7 +307,7 @@ fun LineageSheet(
                 } else {
                     if (grouped.directEntries.isNotEmpty()) {
                         LineageSection(
-                            title = "Direct Relationships (1 hop)",
+                            title = "Direct links",
                             entries = grouped.directEntries,
                             onNodeClick = { mfid ->
                                 onDismiss()
@@ -317,7 +317,7 @@ fun LineageSheet(
                     }
                     if (grouped.extendedEntries.isNotEmpty()) {
                         LineageSection(
-                            title = "Extended Lineage (2+ hops)",
+                            title = "Further links",
                             entries = grouped.extendedEntries,
                             onNodeClick = { mfid ->
                                 onDismiss()

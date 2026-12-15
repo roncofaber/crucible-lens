@@ -1,5 +1,7 @@
 package crucible.lens.ui.create
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiResult
@@ -111,5 +113,5 @@ internal fun createInstrumentError(code: Int): String = when (code) {
     403 -> "Service accounts cannot register instruments"
     409 -> "That instrument ID is already in use"
     422 -> "Check the required fields and instrument ID"
-    else -> "Could not register instrument ($code)"
+    else -> "Could not register instrument. ${failureReason(code)}"
 }

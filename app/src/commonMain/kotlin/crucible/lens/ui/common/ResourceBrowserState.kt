@@ -7,7 +7,7 @@ import crucible.lens.data.repository.CollectionRevision
 
 typealias CollectionPageState = CursorPageState<CrucibleResource>
 
-val CollectionPageState.page: ResourcePage get() = ResourcePage(items, nextCursor)
+val CollectionPageState.page: ResourcePage get() = ResourcePage(items, nextCursor, total)
 
 fun FacetBucket.collectionKey(): String = value?.let { "value:$it" } ?: "missing"
 
@@ -22,6 +22,12 @@ data class ResourceBrowserState(
     val needsRefresh: Boolean = false
 ) {
     val groups: List<FacetBucket> get() = directory.items
+    val total: Int? get() = when {
+        offline -> flat.items.size
+        facet == null || flat.total != null -> flat.total ?: flat.items.size.takeIf { flat.initialized && flat.nextCursor == null }
+        directory.initialized && directory.nextCursor == null -> directory.items.sumOf { it.count }
+        else -> null
+    }
     val isRefreshing: Boolean get() = flat.isRefreshing || directory.isRefreshing || groupPages.values.any { it.isRefreshing }
 
     fun cancelLoads(): ResourceBrowserState = copy(flat = flat.cancel(), directory = directory.cancel(), groupPages = groupPages.mapValues { it.value.cancel() })

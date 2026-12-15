@@ -1,5 +1,7 @@
 package crucible.lens.ui.detail
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
@@ -165,7 +167,7 @@ internal class LinkResourceViewModel(
                                 403 -> "You do not have permission to link these resources"
                                 404 -> "One of these resources could not be found"
                                 409 -> "These resources may already be linked"
-                                else -> "Could not link resources (${result.code})"
+                                else -> "Could not link resources. ${failureReason(result.code)}"
                             }
                         )
                     }
@@ -266,7 +268,7 @@ internal class LinkResourceViewModel(
                             resolution = if (result.code == 404) {
                                 LinkResolutionState.NotFound
                             } else {
-                                LinkResolutionState.Error("Could not look up resource (${result.code})")
+                                LinkResolutionState.Error("Could not look up resource. ${failureReason(result.code)}")
                             }
                         )
                     }

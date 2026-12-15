@@ -1,5 +1,7 @@
 package crucible.lens.ui.detail
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiResult
@@ -24,7 +26,7 @@ class LineageViewModel(private val repository: CrucibleRepository) : ViewModel()
             _state.value = when (val result = repository.fetchResourceGraph(mfid, depth = depth, forceRefresh = refresh)) {
                 is ApiResult.Success -> LoadState.Success(result.data)
                 is ApiResult.Error -> {
-                    val message = "Could not load lineage (${result.code})"
+                    val message = "Could not load lineage. ${failureReason(result.code)}"
                     cached?.let { LoadState.Success(it, refreshError = message) } ?: LoadState.Error(message)
                 }
             }

@@ -1,5 +1,7 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 package crucible.lens.ui.detail
+
+import crucible.lens.data.api.failureReason
 import androidx.compose.material3.ExperimentalMaterial3Api
 import crucible.lens.platform.*
 
@@ -246,7 +248,7 @@ fun ResourceDetailScreen(
                                             else Spacer(modifier = Modifier.size(18.dp))
                                         },
                                         trailingIcon = if (isSelected) {
-                                            { Text(if (siblingSortAscending) "↑" else "↓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+                                            { AppIcon(if (siblingSortAscending) AppIcons.ParentResource else AppIcons.ChildResource, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary) }
                                         } else null,
                                         onClick = {
                                             sequenceViewModel.reorder(SortState(field, if (isSelected) !siblingSortAscending else field == SortField.NAME), organizeResource)
@@ -256,7 +258,7 @@ fun ResourceDetailScreen(
                                 }
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                 DropdownMenuItem(
-                                    text = { Text("Browse related", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                    text = { Text("Group by", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                     onClick = {}, enabled = false
                                 )
                                 val groupOptions: List<Pair<String, String>> = when (organizeResource) {
@@ -356,7 +358,7 @@ fun ResourceDetailScreen(
                             val deletionStatus = deletionRequest?.status
                             if (displayForMenu != null && (displayForMenu.capabilities?.canRequestDeletion == true || deletionStatus != null)) {
                                 DropdownMenuItem(
-                                    text = { Text(if (deletionStatus == "pending") "Deletion Pending" else "Request deletion") },
+                                    text = { Text(if (deletionStatus == "pending") "Deletion pending" else "Request deletion") },
                                     leadingIcon = { AppIcon(AppIcons.RequestDeletion) },
                                     enabled = displayForMenu.capabilities?.canRequestDeletion == true && deletionStatus != "pending",
                                     onClick = {
@@ -452,10 +454,6 @@ fun ResourceDetailScreen(
                                 val hasPrev = (pageIndex > 0 || sequenceState.sequence?.previousCursor != null) && siblingsResolved
                                 val hasNext = (pageIndex < sortedSiblingList.size - 1 || sequenceState.sequence?.page?.nextCursor != null) && siblingsResolved
 
-                                sequenceState.sequence?.let {
-                                    Text(it.label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(bottom = 8.dp))
-                                }
-
                                 Box(modifier = Modifier.padding(bottom = 16.dp)) {
                                     BasicInfoCard(
                                         resource = displayResource ?: pageResource,
@@ -465,18 +463,16 @@ fun ResourceDetailScreen(
                                         onNext = if (hasNext) {
                                             { if (pageIndex < sortedSiblingList.lastIndex) scope.launch { pagerState.animateScrollToPage(pageIndex + 1) } else sequenceViewModel.loadMore(true, pageUuid) }
                                         } else null,
-                                        currentIndex = pageIndex,
-                                        totalCount = sortedSiblingList.size,
-                                        siblingsResolved = siblingsResolved,
-                                        hasMoreSiblings = sequenceState.sequence?.let { it.previousCursor != null || it.page.nextCursor != null } == true
+                                        counterText = sequenceState.sequence?.counterText(pageIndex) ?: "1 / 1".takeIf { sortedSiblingList.size == 1 },
+                                        siblingsResolved = siblingsResolved
                                     )
                                 }
 
                                 if (sequenceState.error != null) {
                                     Text(sequenceState.error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
-                                    TextButton(onClick = sequenceViewModel::retry) { Text("Retry sequence") }
+                                    TextButton(onClick = sequenceViewModel::retry) { Text("Retry") }
                                 }
-                                if (sequenceState.sequence?.offline == true) Text("Offline project sequence", modifier = Modifier.padding(horizontal = 16.dp))
+                                if (sequenceState.sequence?.offline == true) Text("Offline copy", modifier = Modifier.padding(horizontal = 16.dp))
 
                                 val resolved = displayResource ?: pageResource
 
@@ -920,7 +916,7 @@ fun ResourceDetailScreen(
                                         pendingUnlink = null
                                         currentDisplayResource?.let { onRefresh(it.uniqueId) }
                                     }
-                                    is ApiResult.Error -> unlinkError = "Unlink failed (${result.code})"
+                                    is ApiResult.Error -> unlinkError = "Unlink failed. ${failureReason(result.code)}"
                                 }
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e

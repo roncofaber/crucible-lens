@@ -114,13 +114,13 @@ class ResourceBrowserViewModel(
             if (!isCurrent()) return@launchLoad
             when (result) {
                 is ApiResult.Success -> {
-                    update(pending.complete(result.data.items, result.data.nextCursor) { it.uniqueId })
+                    update(pending.complete(result.data.items, result.data.nextCursor, result.data.total) { it.uniqueId })
                     if (key == null && refresh) _state.update { it.copy(offline = false) }
                 }
                 is ApiResult.Error -> {
                     val fallback = if (bucket == null && pending.canUseOfflineSnapshot && (result.code <= 0 || result.code >= 500)) repository.offlineCollection(query) else null
                     if (fallback != null) _state.update { it.offlineSnapshot(offlineCollectionPage(fallback, spec).items) }
-                    else update(pending.fail("Could not load resources (${result.code}). Try again."))
+                    else update(pending.fail("Could not load resources. ${failureReason(result.code)}"))
                 }
             }
         }
@@ -161,7 +161,7 @@ class ResourceBrowserViewModel(
                 val fallback = if (pending.canUseOfflineSnapshot && (error.code <= 0 || error.code >= 500)) repository.offlineCollection(spec) else null
                 _state.update {
                     if (fallback != null) it.offlineSnapshot(offlineCollectionPage(fallback, spec).items)
-                    else it.copy(directory = pending.fail("Could not load groups (${error.code}). Try again."))
+                    else it.copy(directory = pending.fail("Could not load groups. ${failureReason(error.code)}"))
                 }
             } else {
                 _state.update { it.groupsLoaded(pending.complete(rows, cursor) { bucket -> bucket.value }, refresh) }
@@ -175,8 +175,9 @@ class ResourceBrowserViewModel(
     fun sequence(bucket: FacetBucket? = null, search: String = ""): String? {
         val state = _state.value
         val spec = state.spec ?: return null
-        val query = bucket?.let { spec.inBucket(state.facet ?: return null, it.value) } ?: spec
-        val page = (bucket?.let { state.groupPages[it.collectionKey()] } ?: state.flat).page
+        val grouped = bucket?.takeIf { search.isBlank() }
+        val query = grouped?.let { spec.inBucket(state.facet ?: return null, it.value) } ?: spec
+        val page = (grouped?.let { state.groupPages[it.collectionKey()] } ?: state.flat).page
         val visible = if (search.isBlank()) page else ResourcePage(page.items.filter { it.name.contains(search, true) || it.uniqueId.contains(search, true) })
         return sequences.start(ResourceSequence(query, visible, offline = state.offline, fixedResults = search.isNotBlank()))
     }

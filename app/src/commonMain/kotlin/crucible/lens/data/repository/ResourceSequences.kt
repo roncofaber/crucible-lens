@@ -10,14 +10,21 @@ data class ResourceSequence(
     val offline: Boolean = false,
     val fixedResults: Boolean = false
 ) {
-    val label: String get() {
-        if (fixedResults) return "Search results"
-        val context = when {
-            spec.scope.instrumentMfid != null -> "Instrument datasets"
-            spec.scope.projectMfid != null || spec.resource.projectId != null || spec.resource.projectMfid != null -> "Project ${spec.kind.apiValue}s"
-            else -> "Filtered ${spec.kind.apiValue}s"
+    /** "12 / 340" from the server's total; the position is known only when the loaded window reaches either end. */
+    fun counterText(index: Int): String? {
+        val loaded = page.items.size
+        if (index !in 0 until loaded) return null
+        val total = page.total ?: loaded.takeIf { previousCursor == null && page.nextCursor == null }
+        val position = when {
+            previousCursor == null -> index + 1
+            page.nextCursor == null && total != null -> total - (loaded - 1 - index)
+            else -> null
         }
-        return "$context · ${spec.sortState.field.label} ${if (spec.sortState.ascending) "ascending" else "descending"}"
+        return when {
+            position != null && total != null -> "$position / $total"
+            total != null -> "$total in total"
+            else -> "${index + 1} / $loaded+"
+        }
     }
 }
 

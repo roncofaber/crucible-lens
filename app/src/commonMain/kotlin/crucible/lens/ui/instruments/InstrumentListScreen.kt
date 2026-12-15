@@ -298,7 +298,7 @@ fun InstrumentListScreen(
                         is LoadState.Error -> item(key = "__error__") {
                             Box(modifier = Modifier.fillParentMaxWidth(), contentAlignment = Alignment.Center) {
                                 ErrorCard(
-                                    title = "Error Loading Instruments",
+                                    title = "Could not load instruments",
                                     message = state.message,
                                     modifier = Modifier.padding(horizontal = 16.dp),
                                     onRetry = { viewModel.load(forceRefresh = true) }

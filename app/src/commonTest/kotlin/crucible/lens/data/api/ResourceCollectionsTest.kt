@@ -145,6 +145,18 @@ class ResourceCollectionsTest {
     }
 
     @Test
+    fun sequenceCounterUsesTheServerTotal() {
+        fun page(vararg ids: String, next: String? = null) = ResourcePage(ids.map { Sample(it, sampleName = "same") }, next)
+        val spec = CollectionSpec(ResourceKind.Sample)
+        val fromStart = ResourceSequence(spec, page("a", "b", next = "next").copy(total = 40))
+        assertEquals("2 / 40", fromStart.counterText(1))
+        val middle = anchoredSequence(spec, "c", page("c", "d", next = "next").copy(total = 40), page("c", "b", next = "previous"))
+        assertEquals("40 in total", middle.counterText(1))
+        val atEnd = extendSequence(middle, page("d", "e"), true)
+        assertEquals("39 / 40", atEnd.counterText(2))
+    }
+
+    @Test
     fun unassignedResourcesCanHaveAnAutomaticSequence() {
         val spec = defaultSiblingSpec(Sample("sample", sampleType = null))
         assertNull(spec.scope.projectMfid)

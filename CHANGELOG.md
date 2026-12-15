@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Resource pages count siblings against the full collection total and no longer show the collection and sort caption
+- Project and instrument lists load more items as you scroll, tabs show sample and dataset totals, and search covers the whole project or instrument
+- Error messages explain what went wrong instead of showing HTTP status codes, and the Account screen no longer shows an API-key status
+- The filter sheet is shorter: each field offers a None choice instead of a separate switch, and less common filters sit under More filters
+- Filtered search uses the existing Samples and Datasets chips and no longer offers grouping
+- Lists inside a project no longer repeat the project name on each row, Sign out moves to the bottom of the Account screen, and labels and relationship names are clearer
+
 ## [0.9.0] - 2026-12-14
 
 Crucible Lens 0.9.0 moves to Crucible API 4 with secure browser sign-in, richer filtering and collection browsing, cross-device history and preferences, and administration tools for instruments and service accounts. Lens now signs in only through the browser, so everyone signs in again once after updating; iOS sign-in follows in a later release.

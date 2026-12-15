@@ -32,10 +32,8 @@ internal fun BasicInfoCard(
     resource: CrucibleResource,
     onPrev: (() -> Unit)? = null,
     onNext: (() -> Unit)? = null,
-    currentIndex: Int = -1,
-    totalCount: Int = 0,
-    siblingsResolved: Boolean = true,
-    hasMoreSiblings: Boolean = false
+    counterText: String? = null,
+    siblingsResolved: Boolean = true
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -95,7 +93,7 @@ internal fun BasicInfoCard(
                 }
                 // Small inline spinner while siblings are still loading (a rare,
                 // sibling-set-changing event, e.g. changing group-by) instead of "-- / --".
-                if (!siblingsResolved || currentIndex < 0 || totalCount == 0) {
+                if (!siblingsResolved || counterText == null) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(12.dp),
                         strokeWidth = 1.5.dp,
@@ -103,7 +101,7 @@ internal fun BasicInfoCard(
                     )
                 } else {
                     AnimatedContent(
-                        targetState = "${currentIndex + 1} / $totalCount${if (hasMoreSiblings) "+ loaded" else ""}",
+                        targetState = counterText,
                         transitionSpec = {
                             fadeIn(animationSpec = EffectsFastSpring) togetherWith
                                 fadeOut(animationSpec = EffectsFastSpring)

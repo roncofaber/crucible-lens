@@ -1,5 +1,7 @@
 package crucible.lens.ui.settings
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
@@ -59,7 +61,7 @@ class ServiceAccountsViewModel(private val apiClient: ApiClient) : ViewModel() {
             when (val result = apiClient.service.getServiceAccounts()) {
                 is ApiResult.Success -> _state.update { it.copy(accounts = LoadState.Success(result.data)) }
                 is ApiResult.Error -> {
-                    val message = "Could not load service accounts (${result.code})"
+                    val message = "Could not load service accounts. ${failureReason(result.code)}"
                     _state.update {
                         it.copy(accounts = previous?.copy(isRefreshing = false, refreshError = message) ?: LoadState.Error(message))
                     }
@@ -78,7 +80,7 @@ class ServiceAccountsViewModel(private val apiClient: ApiClient) : ViewModel() {
                     _state.update { it.copy(selected = result.data, isLoadingDetail = false) }
                 }
                 is ApiResult.Error -> if (detailRequestVersion == requestVersion) {
-                    _state.update { it.copy(isLoadingDetail = false, detailError = "Could not load account (${result.code})") }
+                    _state.update { it.copy(isLoadingDetail = false, detailError = "Could not load account. ${failureReason(result.code)}") }
                 }
             }
         }
@@ -103,7 +105,7 @@ class ServiceAccountsViewModel(private val apiClient: ApiClient) : ViewModel() {
                     is ApiResult.Error -> _state.update {
                         it.copy(
                             isCreating = false,
-                            createError = if (result.recentSignInRequired) RECENT_SIGN_IN_MESSAGE else "Create failed (${result.code})",
+                            createError = if (result.recentSignInRequired) RECENT_SIGN_IN_MESSAGE else "Create failed. ${failureReason(result.code)}",
                             recentSignInRequired = result.recentSignInRequired
                         )
                     }
@@ -137,7 +139,7 @@ class ServiceAccountsViewModel(private val apiClient: ApiClient) : ViewModel() {
                 is ApiResult.Error -> _state.update {
                     it.copy(
                         isSavingRole = false,
-                        mutationError = if (result.recentSignInRequired) RECENT_SIGN_IN_MESSAGE else "Role update failed (${result.code})",
+                        mutationError = if (result.recentSignInRequired) RECENT_SIGN_IN_MESSAGE else "Role update failed. ${failureReason(result.code)}",
                         recentSignInRequired = result.recentSignInRequired
                     )
                 }
@@ -158,7 +160,7 @@ class ServiceAccountsViewModel(private val apiClient: ApiClient) : ViewModel() {
                 is ApiResult.Error -> _state.update {
                     it.copy(
                         isRotatingKey = false,
-                        mutationError = if (result.recentSignInRequired) RECENT_SIGN_IN_MESSAGE else "Key rotation failed (${result.code})",
+                        mutationError = if (result.recentSignInRequired) RECENT_SIGN_IN_MESSAGE else "Key rotation failed. ${failureReason(result.code)}",
                         recentSignInRequired = result.recentSignInRequired
                     )
                 }

@@ -439,7 +439,7 @@ fun ProjectDetailScreen(
                         ResourceControlsBar(
                             searchQuery = searchQuery,
                             onSearchChange = { searchQuery = it },
-                            searchPlaceholder = "Find loaded resources…",
+                            searchPlaceholder = "Search samples and datasets…",
                             groupOptions = if (pagerState.currentPage == 0) {
                                 SampleGroupBy.entries.filter { it != SampleGroupBy.DATE }.map { opt ->
                                     GroupByOption(opt.label, opt == sampleGroupBy) {
@@ -467,14 +467,14 @@ fun ProjectDetailScreen(
                         PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
                             ResourceTab(
                                 selected = pagerState.currentPage == 0,
-                                label = "Samples",
+                                label = sampleState.total?.let { "Samples ($it)" } ?: "Samples",
                                 icon = AppIcons.Sample,
                                 contentDescription = "samples_tab_label",
                                 onClick = { scope.launch { pagerState.animateScrollToPage(0, animationSpec = TabSwitchSpec) } }
                             )
                             ResourceTab(
                                 selected = pagerState.currentPage == 1,
-                                label = "Datasets",
+                                label = datasetState.total?.let { "Datasets ($it)" } ?: "Datasets",
                                 icon = AppIcons.Dataset,
                                 contentDescription = "datasets_tab_label",
                                 onClick = { scope.launch { pagerState.animateScrollToPage(1, animationSpec = TabSwitchSpec) } }

@@ -1,6 +1,8 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 package crucible.lens.ui.common
 
+import crucible.lens.data.api.failureReason
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,7 +74,7 @@ fun <T> rememberDebouncedSearchState(
                 is ApiResult.Success -> results = response.data
                 is ApiResult.Error -> {
                     results = emptyList()
-                    error = "Search failed (${response.code})"
+                    error = "Search failed. ${failureReason(response.code)}"
                 }
             }
         } catch (e: CancellationException) {

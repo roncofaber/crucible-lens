@@ -1,5 +1,7 @@
 package crucible.lens.ui.create
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
@@ -73,12 +75,12 @@ class CreateSampleViewModel(
                                     sample = sample.copy(scientificMetadata = metaResp.data)
                                     repository.cacheResource(sample.uniqueId, sample, writeEpoch)
                                 }
-                                is ApiResult.Error -> metadataWarning = "Sample created, but metadata failed to save (${metaResp.code})"
+                                is ApiResult.Error -> metadataWarning = "Sample created, but metadata failed to save. ${failureReason(metaResp.code)}"
                             }
                         }
                         _saveState.value = SaveState.Success(sample.uniqueId, uploadWarning = metadataWarning)
                     }
-                    is ApiResult.Error -> _saveState.value = SaveState.Error("Save failed (${resp.code})")
+                    is ApiResult.Error -> _saveState.value = SaveState.Error("Save failed. ${failureReason(resp.code)}")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -112,7 +114,7 @@ class CreateDatasetViewModel(
                 val createResp = apiClient.service.createDataset(request)
                 if (createResp !is ApiResult.Success) {
                     val code = (createResp as? ApiResult.Error)?.code ?: -1
-                    _saveState.value = SaveState.Error("Could not create dataset ($code)")
+                    _saveState.value = SaveState.Error("Could not create dataset. ${failureReason(code)}")
                     return@launch
                 }
                 var newDataset = createResp.data
@@ -259,7 +261,7 @@ class CreateProjectViewModel(
                     is ApiResult.Error -> _formState.value = _formState.value.copy(
                         leadSearch = emptyList(),
                         isLeadSearching = false,
-                        leadSearchError = "Search failed (${result.code})"
+                        leadSearchError = "Search failed. ${failureReason(result.code)}"
                     )
                 }
             } catch (e: CancellationException) {
@@ -312,7 +314,7 @@ class CreateProjectViewModel(
                             404 -> "Couldn't find a user with that username"
                             422 -> "A service account can't lead a project"
                             409 -> "That project ID is already taken"
-                            else -> "Save failed (${resp.code})"
+                            else -> "Save failed. ${failureReason(resp.code)}"
                         }
                     )
                 }
@@ -365,7 +367,7 @@ class EditResourceViewModel(
                         if (isPublic != null) {
                             val visibility = repository.setResourcePublic(uuid, isPublic)
                             if (visibility is ApiResult.Error) {
-                                _saveState.value = SaveState.Error("Saved, but visibility failed to update (${visibility.code})")
+                                _saveState.value = SaveState.Error("Saved, but visibility failed to update. ${failureReason(visibility.code)}")
                                 return@launch
                             }
                             sample = sample.copy(isPublic = isPublic)
@@ -382,14 +384,14 @@ class EditResourceViewModel(
                                     repository.cacheResource(uuid, sample, writeEpoch)
                                 }
                                 is ApiResult.Error -> {
-                                    _saveState.value = SaveState.Error("Saved, but metadata failed to save (${metaResp.code})")
+                                    _saveState.value = SaveState.Error("Saved, but metadata failed to save. ${failureReason(metaResp.code)}")
                                     return@launch
                                 }
                             }
                         }
                         _saveState.value = SaveState.Success(uuid)
                     }
-                    is ApiResult.Error -> _saveState.value = SaveState.Error("Save failed (${resp.code})")
+                    is ApiResult.Error -> _saveState.value = SaveState.Error("Save failed. ${failureReason(resp.code)}")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -421,7 +423,7 @@ class EditResourceViewModel(
                         if (isPublic != null) {
                             val visibility = repository.setResourcePublic(uuid, isPublic)
                             if (visibility is ApiResult.Error) {
-                                _saveState.value = SaveState.Error("Saved, but visibility failed to update (${visibility.code})")
+                                _saveState.value = SaveState.Error("Saved, but visibility failed to update. ${failureReason(visibility.code)}")
                                 return@launch
                             }
                             dataset = dataset.copy(isPublic = isPublic)
@@ -438,7 +440,7 @@ class EditResourceViewModel(
                                     dataset.resolvedProjectId?.let { repository.invalidateProjectData(it, writeEpoch) }
                                 }
                                 is ApiResult.Error -> {
-                                    _saveState.value = SaveState.Error("Saved, but instrument reassignment failed (${assignment.code})")
+                                    _saveState.value = SaveState.Error("Saved, but instrument reassignment failed. ${failureReason(assignment.code)}")
                                     return@launch
                                 }
                             }
@@ -454,14 +456,14 @@ class EditResourceViewModel(
                                     repository.cacheResource(uuid, dataset, writeEpoch)
                                 }
                                 is ApiResult.Error -> {
-                                    _saveState.value = SaveState.Error("Saved, but metadata failed to save (${metaResp.code})")
+                                    _saveState.value = SaveState.Error("Saved, but metadata failed to save. ${failureReason(metaResp.code)}")
                                     return@launch
                                 }
                             }
                         }
                         _saveState.value = SaveState.Success(uuid)
                     }
-                    is ApiResult.Error -> _saveState.value = SaveState.Error("Save failed (${resp.code})")
+                    is ApiResult.Error -> _saveState.value = SaveState.Error("Save failed. ${failureReason(resp.code)}")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -538,6 +540,6 @@ class EditResourceViewModel(
         404 -> "The selected project is no longer available"
         409 -> "The project cannot accept this resource"
         422 -> "The selected project is invalid"
-        else -> "Could not move the resource ($code)"
+        else -> "Could not move the resource. ${failureReason(code)}"
     }
 }

@@ -1,5 +1,7 @@
 package crucible.lens.ui.projects
 
+import crucible.lens.data.api.failureReason
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import crucible.lens.data.api.ApiClient
@@ -185,7 +187,7 @@ class ManageProjectViewModel(
                     is ApiResult.Success -> result.data
                     is ApiResult.Error -> {
                         _state.value = ManageProjectState.Error(
-                            if (result.code == 404) "Project not found" else "Failed to load project (${result.code})"
+                            if (result.code == 404) "Project not found" else "Failed to load project. ${failureReason(result.code)}"
                         )
                         return@launch
                     }
@@ -193,7 +195,7 @@ class ManageProjectViewModel(
                 projectSlug = project.projectId
                 val membersResult = repository.fetchProjectMembers(projectId, forceRefresh = true)
                 val members = (membersResult as? ApiResult.Success)?.data ?: emptyList()
-                val membersError = (membersResult as? ApiResult.Error)?.let { "Failed to load members (${it.code})" }
+                val membersError = (membersResult as? ApiResult.Error)?.let { "Failed to load members. ${failureReason(it.code)}" }
                 val isLead = isCurrentUserLead(project)
                 val currentUserRole = currentUserRole(project, members, isLead)
                 val canReviewJoinRequests = project.capabilities.allowsTransfer(isLead)
@@ -207,7 +209,7 @@ class ManageProjectViewModel(
                 if (canReviewJoinRequests && joinRequestsResult is ApiResult.Success) {
                     repository.setPendingJoinRequestCount(projectSlug, joinRequests.size)
                 }
-                val joinRequestsError = (joinRequestsResult as? ApiResult.Error)?.let { "Failed to load pending requests (${it.code})" }
+                val joinRequestsError = (joinRequestsResult as? ApiResult.Error)?.let { "Failed to load pending requests. ${failureReason(it.code)}" }
                 val projectMfid = project.uniqueId.takeIf { it.isNotBlank() }
                 val deletionRequestsResult = if (canReviewDeletionRequests && projectMfid != null) {
                     repository.fetchProjectDeletionRequests(projectMfid = projectMfid)
@@ -215,7 +217,7 @@ class ManageProjectViewModel(
                     ApiResult.Success<List<DeletionRequestRead>>(emptyList())
                 }
                 val deletionRequests = (deletionRequestsResult as? ApiResult.Success)?.data ?: emptyList()
-                val deletionRequestsError = (deletionRequestsResult as? ApiResult.Error)?.let { "Failed to load deletion requests (${it.code})" }
+                val deletionRequestsError = (deletionRequestsResult as? ApiResult.Error)?.let { "Failed to load deletion requests. ${failureReason(it.code)}" }
                 val unresolvedOrcids = buildSet {
                     joinRequests.forEach { add(it.requesterId) }
                     deletionRequests.forEach { req ->
@@ -259,7 +261,7 @@ class ManageProjectViewModel(
                         )
                     }
                     is ApiResult.Error -> (_state.value as? ManageProjectState.Loaded)?.let {
-                        _state.value = it.copy(membersError = "Failed to load members (${result.code})")
+                        _state.value = it.copy(membersError = "Failed to load members. ${failureReason(result.code)}")
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -292,7 +294,7 @@ class ManageProjectViewModel(
                         )
                     }
                     is ApiResult.Error -> (_state.value as? ManageProjectState.Loaded)?.let {
-                        _state.value = it.copy(joinRequestsError = "Failed to load pending requests (${result.code})")
+                        _state.value = it.copy(joinRequestsError = "Failed to load pending requests. ${failureReason(result.code)}")
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -328,7 +330,7 @@ class ManageProjectViewModel(
                         )
                     }
                     is ApiResult.Error -> (_state.value as? ManageProjectState.Loaded)?.let {
-                        _state.value = it.copy(deletionRequestsError = "Failed to load deletion requests (${result.code})")
+                        _state.value = it.copy(deletionRequestsError = "Failed to load deletion requests. ${failureReason(result.code)}")
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -410,7 +412,7 @@ class ManageProjectViewModel(
                         )
                         _editState.value = ProjectEditState.Idle
                     }
-                    is ApiResult.Error -> _editState.value = ProjectEditState.SaveError(draft, "Save failed (${result.code})")
+                    is ApiResult.Error -> _editState.value = ProjectEditState.SaveError(draft, "Save failed. ${failureReason(result.code)}")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -535,7 +537,7 @@ class ManageProjectViewModel(
                         }
                     }
                     is ApiResult.Error -> updateLeadershipDraft {
-                        it.copy(isSearching = false, searchError = "Search failed (${result.code})")
+                        it.copy(isSearching = false, searchError = "Search failed. ${failureReason(result.code)}")
                     }
                 }
             } catch (error: kotlinx.coroutines.CancellationException) {
@@ -663,7 +665,7 @@ class ManageProjectViewModel(
                     is ApiResult.Success -> _memberSearchResults.value = result.data
                     is ApiResult.Error -> {
                         _memberSearchResults.value = emptyList()
-                        _memberSearchError.value = "Search failed (${result.code})"
+                        _memberSearchError.value = "Search failed. ${failureReason(result.code)}"
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -702,7 +704,7 @@ class ManageProjectViewModel(
                             )
                         }
                     }
-                    is ApiResult.Error -> _addMemberError.value = "Could not add member (${result.code})"
+                    is ApiResult.Error -> _addMemberError.value = "Could not add member. ${failureReason(result.code)}"
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -740,7 +742,7 @@ class ManageProjectViewModel(
                         }
                         _memberRoleState.value = MemberRoleState.Idle
                     }
-                    is ApiResult.Error -> _memberRoleState.value = MemberRoleState.Error(userId, "Could not change role (${result.code})")
+                    is ApiResult.Error -> _memberRoleState.value = MemberRoleState.Error(userId, "Could not change role. ${failureReason(result.code)}")
                 }
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
@@ -792,14 +794,14 @@ class ManageProjectViewModel(
                                     _state.value = it.copy(members = membersResult.data, membersError = null)
                                 }
                                 is ApiResult.Error -> (_state.value as? ManageProjectState.Loaded)?.let {
-                                    _state.value = it.copy(membersError = "Request approved, but members could not refresh (${membersResult.code})")
+                                    _state.value = it.copy(membersError = "Request approved, but members could not refresh. ${failureReason(membersResult.code)}")
                                 }
                             }
                         } else {
                             _state.value = loaded.copy(joinRequests = updatedRequests)
                         }
                     }
-                    is ApiResult.Error -> _projectActionError.value = "Could not review request (${result.code})"
+                    is ApiResult.Error -> _projectActionError.value = "Could not review request. ${failureReason(result.code)}"
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -837,7 +839,7 @@ class ManageProjectViewModel(
                             403 -> "You do not have permission to review this deletion request"
                             404 -> "Deletion request not found"
                             409 -> "This deletion request is blocked or was already reviewed"
-                            else -> "Could not review deletion request (${result.code})"
+                            else -> "Could not review deletion request. ${failureReason(result.code)}"
                         }
                         _deletionReviewError.value = message
                     }
@@ -876,7 +878,7 @@ class ManageProjectViewModel(
                         }
                         _pendingRemove.value = null
                     }
-                    is ApiResult.Error -> _removeMemberError.value = "Could not remove member (${result.code})"
+                    is ApiResult.Error -> _removeMemberError.value = "Could not remove member. ${failureReason(result.code)}"
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -914,7 +916,7 @@ class ManageProjectViewModel(
                         repository.invalidatePendingJoinRequestCount(projectSlug)
                         onLeft()
                     }
-                    is ApiResult.Error -> _leaveError.value = "Failed to leave project (${result.code})"
+                    is ApiResult.Error -> _leaveError.value = "Failed to leave project. ${failureReason(result.code)}"
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -936,14 +938,14 @@ class ManageProjectViewModel(
         404 -> "The selected user is no longer available"
         409 -> "Leadership cannot be transferred to that user"
         422 -> "The selected user is invalid"
-        else -> "Could not transfer leadership ($code)"
+        else -> "Could not transfer leadership. ${failureReason(code)}"
     }
 
     private fun projectRenameError(code: Int): String = when (code) {
         403 -> "You do not have permission to rename this project"
         409 -> "That project ID is already in use"
         422 -> "That project ID is invalid"
-        else -> "Could not rename the project ($code)"
+        else -> "Could not rename the project. ${failureReason(code)}"
     }
 
     private fun currentEditDraft(): ProjectEditState.Editing? = when (val s = _editState.value) {

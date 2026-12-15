@@ -48,7 +48,7 @@ internal fun formatDeletionPreviewSummary(preview: DeletionPreviewRead?): List<S
     return buildList {
         if (preview.removedGrants.isNotEmpty()) {
             val count = preview.removedGrants.size
-            add("$count access grant${if (count == 1) "" else "s"} will be removed")
+            add("$count ${if (count == 1) "person or project loses" else "people or projects lose"} access")
         }
         if (preview.membershipsRemoved > 0) {
             val count = preview.membershipsRemoved
@@ -60,7 +60,7 @@ internal fun formatDeletionPreviewSummary(preview: DeletionPreviewRead?): List<S
         }
         if (preview.serviceAccountsUnbound > 0) {
             val count = preview.serviceAccountsUnbound
-            add("$count service account${if (count == 1) "" else "s"} will be unbound")
+            add("$count service account${if (count == 1) " is" else "s are"} removed")
         }
     }
 }

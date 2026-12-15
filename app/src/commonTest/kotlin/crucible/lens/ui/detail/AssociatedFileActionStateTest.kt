@@ -44,6 +44,6 @@ class AssociatedFileActionStateTest {
         assertEquals("Sign in again to access this file", associatedFileUrlError(401))
         assertEquals("You do not have permission to access this file", associatedFileUrlError(403))
         assertEquals("File link not found", associatedFileUrlError(404))
-        assertEquals("Crucible service error (503)", associatedFileUrlError(503))
+        assertEquals("Crucible is having trouble. Try again later.", associatedFileUrlError(503))
     }
 }
