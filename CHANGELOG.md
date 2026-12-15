@@ -2,23 +2,14 @@
 
 ## [Unreleased]
 
-### Changed
-
-- Resource pages count siblings against the full collection total and no longer show the collection and sort caption
-- Project and instrument lists load more items as you scroll, tabs show sample and dataset totals, and search covers the whole project or instrument
-- Error messages explain what went wrong instead of showing HTTP status codes, and the Account screen no longer shows an API-key status
-- The filter sheet is shorter: each field offers a None choice instead of a separate switch, and less common filters sit under More filters
-- Filtered search uses the existing Samples and Datasets chips and no longer offers grouping
-- Lists inside a project no longer repeat the project name on each row, Sign out moves to the bottom of the Account screen, and labels and relationship names are clearer
-
-## [0.9.0] - 2026-12-14
+## [0.9.0] - 2026-12-15
 
 Crucible Lens 0.9.0 moves to Crucible API 4 with secure browser sign-in, richer filtering and collection browsing, cross-device history and preferences, and administration tools for instruments and service accounts. Lens now signs in only through the browser, so everyone signs in again once after updating; iOS sign-in follows in a later release.
 
 ### Added
 
 - Browser sign-in now supports PKCE, secure session storage, automatic refresh, and logout revocation on configured OAuth servers, including staging; on Android it opens in an Auth Tab that returns straight to the app, actions that need a recent sign-in offer Sign in again, and a cancelled sign-in shows as cancelled
-- Search, project, and instrument filters now offer contextual facet counts, creation and modification ranges, visibility and ownership filters, missing-field filters, and dataset keyword/data type filters
+- Search, project, and instrument filters now offer contextual facet counts, creation and modification ranges, visibility and ownership filters, a None choice for missing values, and dataset keyword/data type filters, with less common filters under More filters
 - Recent browsing history and pinned, archived, or hidden projects and instruments now synchronize across devices, with history removal and a recording toggle
 - Sample and dataset pages now offer multi-hop lineage exploration and deletion impact previews, with deletion review queues for eligible reviewers
 - Instrument browsing now offers ownership and maintenance filters, role visibility, and membership management for people as viewers, editors, or admins
@@ -29,9 +20,10 @@ Crucible Lens 0.9.0 moves to Crucible API 4 with secure browser sign-in, richer 
 - Breaking: API keys are no longer accepted for sign-in; anyone signed in with a key is signed out and asked to sign in with the browser, and iOS cannot sign in until iOS browser sign-in ships
 - Lens now uses Crucible API 4 at `/api/v4`; saved official server addresses update automatically, and browser sign-in users sign in again once
 - Dataset file uploads now transfer signed parts in parallel and resume interrupted sessions without re-uploading completed parts
-- Project, instrument, and filtered search collections use server ordering and facet groups that load on expansion; project browsing includes assigned and shared resources with offline snapshots available
+- Project, instrument, and filtered search collections use server ordering, load more items as you scroll, and show totals, with facet groups that load on expansion; project browsing includes assigned and shared resources with offline snapshots available, search covers the whole project or instrument, and filtered search uses the Samples and Datasets chips
 - Create and management actions follow account permissions, including dataset instrument reassignment, thumbnail editing, and service-account role limits
-- Resource navigation retains the originating list and ordering, loads more siblings at either boundary, and supports trusted Crucible Web QR links; instrument operator selection searches service accounts as you type
+- Error messages explain what went wrong instead of showing HTTP status codes, labels and relationship names are clearer, lists inside a project no longer repeat the project name, and Sign out moves to the bottom of the Account screen
+- Resource navigation retains the originating list and ordering, counts siblings against the full collection total, loads more siblings at either boundary, and supports trusted Crucible Web QR links; instrument operator selection searches service accounts as you type
 
 ### Fixed
 
