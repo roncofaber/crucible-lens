@@ -267,7 +267,7 @@ fun InstrumentDetailScreen(
                         ResourceControlsBar(
                             searchQuery = searchQuery,
                             onSearchChange = { searchQuery = it },
-                            searchPlaceholder = "Search datasets…",
+                            searchPlaceholder = "Search…",
                             groupOptions = InstrumentDatasetGroupBy.entries.filter { it != InstrumentDatasetGroupBy.DATE }.map { opt ->
                                 GroupByOption(opt.label, opt == groupBy) {
                                     groupBy = opt

@@ -439,7 +439,7 @@ fun ProjectDetailScreen(
                         ResourceControlsBar(
                             searchQuery = searchQuery,
                             onSearchChange = { searchQuery = it },
-                            searchPlaceholder = "Search samples and datasets…",
+                            searchPlaceholder = "Search…",
                             groupOptions = if (pagerState.currentPage == 0) {
                                 SampleGroupBy.entries.filter { it != SampleGroupBy.DATE }.map { opt ->
                                     GroupByOption(opt.label, opt == sampleGroupBy) {
